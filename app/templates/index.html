@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>슬라이드 자동 생성기</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: 'Pretendard', -apple-system, sans-serif; background: #f8f9fa; color: #28251D; }
+
+        .header { background: #01696F; color: white; padding: 24px 0; }
+        .header h1 { max-width: 800px; margin: 0 auto; padding: 0 20px; font-size: 24px; }
+        .header p { max-width: 800px; margin: 4px auto 0; padding: 0 20px; opacity: 0.8; font-size: 14px; }
+
+        .container { max-width: 800px; margin: 32px auto; padding: 0 20px; }
+
+        .card { background: white; border-radius: 12px; padding: 32px; box-shadow: 0 2px 8px rgba(0,0,0,0.08); margin-bottom: 24px; }
+        .card h2 { color: #01696F; font-size: 18px; margin-bottom: 20px; padding-bottom: 12px; border-bottom: 2px solid #E8F5F5; }
+
+        label { display: block; font-weight: 600; margin-bottom: 6px; font-size: 14px; color: #333; }
+        input, textarea, select { width: 100%; padding: 10px 14px; border: 1px solid #ddd; border-radius: 8px; font-size: 14px; margin-bottom: 16px; font-family: inherit; }
+        textarea { min-height: 80px; resize: vertical; }
+        input:focus, textarea:focus, select:focus { outline: none; border-color: #01696F; box-shadow: 0 0 0 3px rgba(1,105,111,0.1); }
+
+        .required::after { content: " *"; color: #e74c3c; }
+
+        .btn { background: #01696F; color: white; border: none; padding: 14px 32px; border-radius: 8px; font-size: 16px; font-weight: 600; cursor: pointer; width: 100%; transition: all 0.2s; }
+        .btn:hover { background: #015258; }
+        .btn:disabled { background: #ccc; cursor: not-allowed; }
+
+        .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 20px; }
+        .form-full { grid-column: 1 / -1; }
+
+        .upload-row { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
+        .upload-row input[type="file"] { margin-bottom: 0; }
+        .upload-row .file-types { font-size: 12px; color: #999; white-space: nowrap; }
+
+        .file-upload-zone { border: 1px dashed #ccc; border-radius: 8px; padding: 12px; margin-bottom: 16px; background: #fafafa; }
+        .file-add-btn { background: #E8F5F5; color: #01696F; border: 1px solid #01696F; border-radius: 6px; padding: 6px 16px; font-size: 13px; font-weight: 600; cursor: pointer; }
+        .file-add-btn:hover { background: #01696F; color: white; }
+        .file-list { margin-top: 8px; }
+        .file-item { display: flex; justify-content: space-between; align-items: center; padding: 6px 8px; font-size: 13px; color: #555; background: white; border-radius: 4px; margin-top: 4px; }
+        .file-item .file-name { flex: 1; }
+        .file-item .file-size { color: #999; margin: 0 12px; }
+        .file-item .file-remove { color: #e74c3c; cursor: pointer; font-weight: 600; border: none; background: none; font-size: 14px; }
+
+        .progress-section { display: none; }
+        .progress-bar { background: #E8F5F5; border-radius: 8px; overflow: hidden; height: 8px; margin: 12px 0 24px; }
+        .progress-fill { background: #01696F; height: 100%; transition: width 0.5s; width: 0%; }
+        .progress-pct { font-size: 24px; font-weight: 700; color: #01696F; }
+
+        .steps { list-style: none; margin-top: 8px; }
+        .steps li { display: flex; align-items: flex-start; gap: 10px; padding: 8px 0; border-bottom: 1px solid #f0f0f0; font-size: 14px; color: #999; }
+        .steps li:last-child { border-bottom: none; }
+        .steps li.done { color: #333; }
+        .steps li.active { color: #01696F; font-weight: 600; }
+        .steps .icon { width: 22px; height: 22px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 12px; flex-shrink: 0; }
+        .steps li.pending .icon { background: #E8F5F5; color: #999; }
+        .steps li.active .icon { background: #01696F; color: white; animation: pulse 1.2s infinite; }
+        .steps li.done .icon { background: #2f9e44; color: white; }
+        .steps li.error .icon { background: #e74c3c; color: white; }
+        .steps .detail { font-size: 12px; color: #999; font-weight: 400; margin-top: 2px; }
+        @keyframes pulse { 0%,100% { opacity:1; } 50% { opacity:0.5; } }
+        .elapsed { font-size: 13px; color: #999; margin-top: 12px; }
+
+        .result-section { display: none; }
+        .download-btn { display: inline-block; background: #01696F; color: white; padding: 12px 24px; border-radius: 8px; text-decoration: none; margin: 8px 8px 8px 0; font-weight: 600; }
+        .download-btn:hover { background: #015258; }
+        .output-group { margin-bottom: 16px; }
+        .output-group h3 { font-size: 14px; color: #333; margin-bottom: 8px; font-weight: 600; }
+        .output-files { display: flex; flex-wrap: wrap; gap: 8px; }
+        .output-file { display: inline-block; padding: 8px 16px; border-radius: 6px; text-decoration: none; font-size: 13px; font-weight: 600; background: #E8F5F5; color: #01696F; border: 1px solid #01696F; }
+
+        .error-section { display: none; }
+        .error-msg { background: #fff5f5; border: 1px solid #e74c3c; border-radius: 8px; padding: 16px; color: #c0392b; }
+
+        .footer { text-align: center; padding: 24px; font-size: 12px; color: #999; }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h1>슬라이드 자동 생성기</h1>
+        <p>주제만 입력하면 AI가 리서치 + 슬라이드 설계 + PPTX 완성</p>
+    </div>
+
+    <div class="container">
+        <form id="slideForm" class="card" enctype="multipart/form-data">
+            <h2>프레젠테이션 정보</h2>
+
+            <div class="form-full">
+                <label class="required">주제</label>
+                <input type="text" name="topic" placeholder="예: 2025 글로벌 AI 트렌드 분석" required>
+            </div>
+
+            <div class="form-grid">
+                <div>
+                    <label>목적</label>
+                    <select name="purpose">
+                        <option value="report" selected>사내 보고</option>
+                        <option value="proposal">제안서</option>
+                        <option value="education">교육/강의</option>
+                        <option value="pitch">투자 유치/피칭</option>
+                        <option value="seminar">세미나/컨퍼런스</option>
+                    </select>
+                </div>
+
+                <div>
+                    <label>디자인 스타일</label>
+                    <select name="theme">
+                        <option value="auto" selected>자동 선택</option>
+                        <option value="consulting-deck">컨설팅 (다크 네이비)</option>
+                        <option value="startup-pitch">스타트업 피칭</option>
+                        <option value="education">교육/강의</option>
+                        <option value="corporate-report">사내 보고</option>
+                        <option value="creative">크리에이티브</option>
+                    </select>
+                </div>
+
+                <div>
+                    <label>색상 팔레트 <span style="font-weight:400;color:#999">(선택)</span></label>
+                    <select name="palette">
+                        <option value="" selected>스타일 기본 색상</option>
+                        <option value="midnight-executive">Midnight Executive</option>
+                        <option value="forest-moss">Forest &amp; Moss</option>
+                        <option value="coral-energy">Coral Energy</option>
+                        <option value="warm-terracotta">Warm Terracotta</option>
+                        <option value="ocean-gradient">Ocean Gradient</option>
+                        <option value="charcoal-minimal">Charcoal Minimal</option>
+                        <option value="teal-trust">Teal Trust</option>
+                        <option value="berry-cream">Berry &amp; Cream</option>
+                        <option value="sage-calm">Sage Calm</option>
+                        <option value="cherry-bold">Cherry Bold</option>
+                    </select>
+                </div>
+
+                <div>
+                    <label>청중</label>
+                    <input type="text" name="audience" placeholder="예: 경영진, 마케팅팀, 학생">
+                </div>
+
+                <input type="hidden" name="language" value="ko">
+
+                <div>
+                    <label>슬라이드 수</label>
+                    <select name="slide_count">
+                        <option value="8-10">8-10 간결</option>
+                        <option value="12-15">12-15 표준</option>
+                        <option value="15-20" selected>15-20 상세</option>
+                        <option value="20-25">20-25 심화</option>
+                    </select>
+                </div>
+            </div>
+
+            <div class="form-full" style="background:#f0fafa;border:1px solid #d0e8e8;border-radius:8px;padding:16px;margin-bottom:16px;">
+                <div style="font-size:15px;font-weight:700;color:#01696F;margin-bottom:4px;">A. 콘텐츠 자료 <span style="font-weight:400;font-size:12px;color:#999">(선택)</span></div>
+                <div style="font-size:12px;color:#666;margin-bottom:12px;">슬라이드에 반영할 내용 · 데이터 · 통계 자료</div>
+
+                <label style="font-size:13px;">참고 URL <span style="font-weight:400;color:#999">(쉼표 구분)</span></label>
+                <input type="text" name="reference_urls" placeholder="https://example.com/report, https://news.com/article">
+
+                <label style="font-size:13px;">파일 업로드</label>
+                <div class="file-upload-zone">
+                    <button type="button" class="file-add-btn" onclick="document.getElementById('uploadInput').click()">+ 파일 추가</button>
+                    <span style="font-size:12px;color:#999;margin-left:8px;">PDF, DOCX, PPTX, TXT, CSV, XLSX</span>
+                    <input type="file" id="uploadInput" accept=".pdf,.docx,.pptx,.txt,.md,.csv,.xlsx" multiple style="display:none;">
+                    <div id="uploadFilesList" class="file-list"></div>
+                </div>
+            </div>
+
+            <div class="form-full" style="background:#fdf8f0;border:1px solid #e8dcc8;border-radius:8px;padding:16px;margin-bottom:16px;">
+                <div style="font-size:15px;font-weight:700;color:#8B6914;margin-bottom:4px;">B. 디자인 참고 <span style="font-weight:400;font-size:12px;color:#999">(선택)</span></div>
+                <div style="font-size:12px;color:#666;margin-bottom:12px;">원하는 PPT 스타일 · 레이아웃 · 색감 참고 자료. 색상과 분위기가 슬라이드에 반영됩니다.</div>
+
+                <label style="font-size:13px;">디자인 참고 URL <span style="font-weight:400;color:#999">(쉼표 구분, 자동 스크린샷)</span></label>
+                <input type="text" name="design_urls" placeholder="https://stripe.com, https://linear.app">
+
+                <label style="font-size:13px;">이미지 업로드</label>
+                <div class="file-upload-zone" style="border-color:#e8dcc8;">
+                    <button type="button" class="file-add-btn" style="background:#FFF8E1;color:#8B6914;border-color:#8B6914;" onclick="document.getElementById('designInput').click()">+ 이미지/PDF 추가</button>
+                    <span style="font-size:12px;color:#999;margin-left:8px;">PNG, JPG, PDF, PPTX</span>
+                    <input type="file" id="designInput" accept=".png,.jpg,.jpeg,.pdf,.pptx" multiple style="display:none;">
+                    <div id="designFilesList" class="file-list"></div>
+                </div>
+            </div>
+
+            <button type="submit" class="btn" id="submitBtn">프레젠테이션 생성 시작</button>
+        </form>
+
+        <!-- 진행 상태 -->
+        <div id="progressSection" class="card progress-section">
+            <h2>생성 진행 중...</h2>
+            <div class="progress-pct" id="progressPct">0%</div>
+            <div class="progress-bar"><div class="progress-fill" id="progressFill"></div></div>
+            <ul class="steps" id="stepList">
+                <li id="step-intake" class="pending"><span class="icon">1</span><div>인테이크 분석<div class="detail">주제 · 목적 · 파일 파싱</div></div></li>
+                <li id="step-research" class="pending"><span class="icon">2</span><div>AI 리서치<div class="detail">Brave Search · Firecrawl 본문 추출 · 데이터 구조화</div></div></li>
+                <li id="step-design" class="pending"><span class="icon">3</span><div>슬라이드 설계<div class="detail">구조 기획 · 디자인 시스템 · 레이아웃 배치</div></div></li>
+                <li id="step-generate" class="pending"><span class="icon">4</span><div>PPTX 생성<div class="detail">JSON 구조화 · 컴포넌트 렌더링 · 검증</div></div></li>
+                <li id="step-qa" class="pending"><span class="icon">5</span><div>품질 검증<div class="detail">콘텐츠 QA · 키워드 일치 · 유효성 검사</div></div></li>
+                <li id="step-visual" class="pending"><span class="icon">6</span><div>시각 QA<div class="detail">슬라이드 이미지 AI 평가 · 레이아웃 · 가독성</div></div></li>
+                <li id="step-output" class="pending"><span class="icon">7</span><div>출력 완료<div class="detail">PDF 변환 · 썸네일 생성</div></div></li>
+            </ul>
+            <div class="elapsed" id="elapsed"></div>
+        </div>
+
+        <!-- 에러 -->
+        <div id="errorSection" class="card error-section">
+            <h2>오류 발생</h2>
+            <div class="error-msg" id="errorMsg"></div>
+            <button class="btn" style="margin-top:16px" onclick="location.reload()">다시 시도</button>
+        </div>
+
+        <!-- 결과 -->
+        <div id="resultSection" class="card result-section">
+            <h2>프레젠테이션 완성!</h2>
+            <p style="margin-bottom: 16px;" id="resultSummary"></p>
+
+            <div style="margin-bottom: 20px;">
+                <a class="download-btn" id="downloadPptx" href="#">PPTX 다운로드</a>
+                <a class="download-btn" id="downloadPdf" href="#" style="background:#2C3E50;display:none;">PDF 다운로드</a>
+                <a class="download-btn" id="downloadThumbnail" href="#" style="background:#7F8C8D;display:none;">썸네일</a>
+            </div>
+
+            <div class="output-group">
+                <h3>중간 산출물</h3>
+                <div class="output-files" id="intermediateFiles"></div>
+            </div>
+
+            <button class="btn" style="margin-top:16px;background:#7F8C8D" onclick="location.reload()">새 프레젠테이션 만들기</button>
+        </div>
+    </div>
+
+    <div class="footer">AI Presentation Generator · slide_components v2</div>
+
+    <script>
+        const uploadManager = (function() {
+            const input = document.getElementById('uploadInput');
+            const list = document.getElementById('uploadFilesList');
+            const files = [];
+            input.addEventListener('change', () => {
+                Array.from(input.files).forEach(f => {
+                    if (!files.some(x => x.name === f.name && x.size === f.size)) files.push(f);
+                });
+                input.value = '';
+                render();
+            });
+            function render() {
+                list.innerHTML = '';
+                files.forEach((f, i) => {
+                    const div = document.createElement('div');
+                    div.className = 'file-item';
+                    const size = f.size > 1024*1024 ? (f.size/1024/1024).toFixed(1)+'MB' : (f.size/1024).toFixed(0)+'KB';
+                    div.innerHTML = '<span class="file-name">' + f.name + '</span><span class="file-size">' + size + '</span><button type="button" class="file-remove" data-idx="' + i + '">X</button>';
+                    list.appendChild(div);
+                });
+                list.querySelectorAll('.file-remove').forEach(btn => {
+                    btn.addEventListener('click', (e) => { files.splice(parseInt(e.target.dataset.idx), 1); render(); });
+                });
+            }
+            return { getFiles: () => files };
+        })();
+
+        // B바구니: 디자인 참고 파일 관리
+        const designManager = (function() {
+            const input = document.getElementById('designInput');
+            const list = document.getElementById('designFilesList');
+            const files = [];
+            input.addEventListener('change', () => {
+                Array.from(input.files).forEach(f => {
+                    if (!files.some(x => x.name === f.name && x.size === f.size)) files.push(f);
+                });
+                input.value = '';
+                render();
+            });
+            function render() {
+                list.innerHTML = '';
+                files.forEach((f, i) => {
+                    const div = document.createElement('div');
+                    div.className = 'file-item';
+                    const size = f.size > 1024*1024 ? (f.size/1024/1024).toFixed(1)+'MB' : (f.size/1024).toFixed(0)+'KB';
+                    div.innerHTML = '<span class="file-name">' + f.name + '</span><span class="file-size">' + size + '</span><button type="button" class="file-remove" data-idx="' + i + '">X</button>';
+                    list.appendChild(div);
+                });
+                list.querySelectorAll('.file-remove').forEach(btn => {
+                    btn.addEventListener('click', (e) => { files.splice(parseInt(e.target.dataset.idx), 1); render(); });
+                });
+            }
+            return { getFiles: () => files };
+        })();
+
+        const STEP_ORDER = ['intake', 'research', 'design', 'generate', 'qa', 'visual', 'output'];
+        let currentStepIdx = -1, startTime = null, timerInterval = null;
+
+        function updateSteps(progress, phase) {
+            let targetStep;
+            if (progress <= 5) targetStep = 'intake';
+            else if (progress <= 30) targetStep = 'research';
+            else if (progress <= 50) targetStep = 'design';
+            else if (progress <= 80) targetStep = 'generate';
+            else if (progress <= 88) targetStep = 'qa';
+            else if (progress <= 94) targetStep = 'visual';
+            else targetStep = 'output';
+
+            const targetIdx = STEP_ORDER.indexOf(targetStep);
+            if (targetIdx <= currentStepIdx) return;
+            for (let i = 0; i <= targetIdx; i++) {
+                const el = document.getElementById('step-' + STEP_ORDER[i]);
+                if (!el) continue;
+                if (i < targetIdx) { el.className = 'done'; el.querySelector('.icon').textContent = '✓'; }
+                else { el.className = 'active'; }
+            }
+            currentStepIdx = targetIdx;
+        }
+
+        function startTimer() {
+            startTime = Date.now();
+            timerInterval = setInterval(() => {
+                const sec = Math.floor((Date.now() - startTime) / 1000);
+                document.getElementById('elapsed').textContent = '경과 시간: ' + Math.floor(sec/60) + '분 ' + (sec%60) + '초';
+            }, 1000);
+        }
+
+        const form = document.getElementById('slideForm');
+        const progressSection = document.getElementById('progressSection');
+        const resultSection = document.getElementById('resultSection');
+        const errorSection = document.getElementById('errorSection');
+
+        form.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const formData = new FormData(form);
+            uploadManager.getFiles().forEach(f => formData.append('upload_file', f));
+            designManager.getFiles().forEach(f => formData.append('design_file', f));
+            document.getElementById('submitBtn').disabled = true;
+            form.style.display = 'none';
+            progressSection.style.display = 'block';
+            startTimer();
+
+            try {
+                const resp = await fetch('/api/start', { method: 'POST', body: formData });
+                const startData = await resp.json();
+                if (startData.error || !startData.job_id) {
+                    throw new Error(startData.error || '제출 실패');
+                }
+                const job_id = startData.job_id;
+
+                const poll = setInterval(async () => {
+                    const status = await fetch('/api/status/' + job_id).then(r => r.json());
+                    document.getElementById('progressPct').textContent = status.progress + '%';
+                    document.getElementById('progressFill').style.width = status.progress + '%';
+                    updateSteps(status.progress, status.phase);
+
+                    if (status.status === 'completed') {
+                        clearInterval(poll);
+                        clearInterval(timerInterval);
+                        STEP_ORDER.forEach(step => {
+                            const el = document.getElementById('step-' + step);
+                            if (el) { el.className = 'done'; el.querySelector('.icon').textContent = '✓'; }
+                        });
+                        setTimeout(() => {
+                            progressSection.style.display = 'none';
+                            resultSection.style.display = 'block';
+                            const sec = Math.floor((Date.now() - startTime) / 1000);
+                            const slideCount = formData.get('slide_count') || '';
+                            document.getElementById('resultSummary').textContent = '프레젠테이션이 ' + Math.floor(sec/60) + '분 ' + (sec%60) + '초 만에 생성되었습니다.';
+                            document.getElementById('downloadPptx').href = '/api/download/' + job_id + '/pptx';
+                            // PDF/썸네일은 성공 시에만 표시
+                            const r = status.results || {};
+                            if (r.pdf && !r.pdf.includes('실패')) {
+                                document.getElementById('downloadPdf').href = '/api/download/' + job_id + '/pdf';
+                                document.getElementById('downloadPdf').style.display = 'inline-block';
+                            }
+                            if (r.thumbnail && !r.thumbnail.includes('실패')) {
+                                document.getElementById('downloadThumbnail').href = '/api/download/' + job_id + '/thumbnail';
+                                document.getElementById('downloadThumbnail').style.display = 'inline-block';
+                            }
+
+                            fetch('/api/files/' + job_id).then(r => r.json()).then(data => {
+                                // 사용자에게 의미 있는 산출물만 표시
+                                const showFiles = {
+                                    '03-slide-plan.md': '슬라이드 설계서',
+                                    '02-research-data.json': '리서치 데이터',
+                                };
+                                const box = document.getElementById('intermediateFiles');
+                                box.innerHTML = '';
+                                (data.files || []).forEach(f => {
+                                    const name = typeof f === 'string' ? f : f.name;
+                                    const label = showFiles[name];
+                                    if (!label) return;
+                                    const a = document.createElement('a');
+                                    a.href = '/api/download/' + job_id + '/file/' + name;
+                                    a.textContent = label;
+                                    a.className = 'output-file';
+                                    box.appendChild(a);
+                                });
+                            });
+                        }, 800);
+                    }
+
+                    if (status.status === 'error') {
+                        clearInterval(poll);
+                        clearInterval(timerInterval);
+                        if (currentStepIdx >= 0) {
+                            const el = document.getElementById('step-' + STEP_ORDER[currentStepIdx]);
+                            if (el) { el.className = 'error'; el.querySelector('.icon').textContent = '✗'; }
+                        }
+                        progressSection.style.display = 'none';
+                        errorSection.style.display = 'block';
+                        document.getElementById('errorMsg').textContent = status.error || status.phase || '알 수 없는 오류';
+                    }
+                }, 3000);
+            } catch (err) {
+                clearInterval(timerInterval);
+                progressSection.style.display = 'none';
+                errorSection.style.display = 'block';
+                document.getElementById('errorMsg').textContent = err.message;
+            }
+        });
+    </script>
+</body>
+</html>

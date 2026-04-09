@@ -1,0 +1,13 @@
+{
+  "name": "slide-pptx-app",
+  "version": "1.0.0",
+  "private": true,
+  "description": "AI Presentation Generator - Node.js runtime for PptxGenJS",
+  "dependencies": {
+    "pptxgenjs": "^3.12.0",
+    "react": "^18.0.0",
+    "react-dom": "^18.0.0",
+    "react-icons": "^4.12.0",
+    "sharp": "^0.33.0"
+  }
+}
