@@ -6,9 +6,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certifi
     && apt-get install -y nodejs \
     && rm -rf /var/lib/apt/lists/*
 
-# LibreOffice (PDF) + poppler (thumbnails)
+# LibreOffice (PDF: writer + impress for PPTX) + poppler (thumbnails)
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    libreoffice-writer poppler-utils \
+    libreoffice-writer libreoffice-impress poppler-utils \
     && apt-get clean && rm -rf /var/lib/apt/lists/*
 
 # Fonts
