@@ -9,5 +9,9 @@ Pillow>=10.0
 defusedxml>=0.7
 markitdown[pptx]>=0.1
 openpyxl>=3.1
+# Visual QA: OCR + image metrics
+pytesseract>=0.3.10
+opencv-python-headless>=4.8
+numpy>=1.24
 pytest>=8.0
 pytest-asyncio>=0.23

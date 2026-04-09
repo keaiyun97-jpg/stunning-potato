@@ -7,8 +7,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certifi
     && rm -rf /var/lib/apt/lists/*
 
 # LibreOffice (PDF: writer + impress for PPTX) + poppler (thumbnails)
+# + tesseract OCR (Korean + English) for visual QA text detection
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libreoffice-writer libreoffice-impress poppler-utils \
+    tesseract-ocr tesseract-ocr-kor tesseract-ocr-eng \
+    libgl1 libglib2.0-0 \
     && apt-get clean && rm -rf /var/lib/apt/lists/*
 
 # Fonts

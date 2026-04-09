@@ -375,6 +375,160 @@ async def content_qa(pptx_path, intake):
     return {"passed": len(issues) == 0, "issues": issues}
 
 
+# =============================================================================
+# PIXEL-LEVEL VISUAL METRICS (OCR + image analysis)
+# =============================================================================
+
+def _pixel_metrics(image_path: str) -> dict:
+    """Compute pixel-level metrics for a slide image.
+
+    Returns dict with:
+      - empty_ratio (0..1): fraction of nearly-uniform background pixels
+      - color_variance: stddev of color channels (low = monotone)
+      - edge_density: Canny edge density (low = sparse, high = busy)
+      - aspect_ratio: width/height
+    """
+    try:
+        import cv2
+        import numpy as np
+    except ImportError:
+        return {"error": "opencv not available"}
+
+    try:
+        img = cv2.imread(image_path)
+        if img is None:
+            return {"error": f"cannot read {image_path}"}
+
+        h, w = img.shape[:2]
+
+        # Empty space: pixels whose channel stddev is < 5 (nearly uniform)
+        gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+        blurred = cv2.GaussianBlur(gray, (9, 9), 0)
+        # Find dominant background color (mode of corner regions)
+        corners = np.concatenate([
+            blurred[:50, :50].flatten(),
+            blurred[:50, -50:].flatten(),
+            blurred[-50:, :50].flatten(),
+            blurred[-50:, -50:].flatten(),
+        ])
+        bg_val = int(np.median(corners))
+        uniform_mask = np.abs(blurred.astype(int) - bg_val) < 15
+        empty_ratio = float(uniform_mask.sum()) / (h * w)
+
+        # Color variance (average stddev of BGR channels)
+        color_std = [float(img[:, :, c].std()) for c in range(3)]
+        color_variance = sum(color_std) / 3
+
+        # Edge density via Canny
+        edges = cv2.Canny(gray, 50, 150)
+        edge_density = float((edges > 0).sum()) / (h * w)
+
+        return {
+            "empty_ratio": round(empty_ratio, 3),
+            "color_variance": round(color_variance, 2),
+            "edge_density": round(edge_density, 4),
+            "aspect_ratio": round(w / h, 3),
+        }
+    except Exception as e:
+        return {"error": f"metric failed: {e}"}
+
+
+def _ocr_boxes(image_path: str) -> dict:
+    """Run OCR on slide image and report text detection metrics.
+
+    Returns:
+      - text_count: number of text blocks detected
+      - total_chars: total characters in recognized text
+      - out_of_bounds: count of boxes whose bbox exceeds canvas
+      - low_confidence: count of boxes with confidence < 50
+      - suspicious_cutoff: text boxes near image edges (possible overflow)
+    """
+    try:
+        import pytesseract
+        from PIL import Image
+    except ImportError:
+        return {"error": "pytesseract not available"}
+
+    try:
+        img = Image.open(image_path)
+        w, h = img.size
+
+        # Run tesseract with Korean + English
+        data = pytesseract.image_to_data(
+            img, lang="kor+eng", output_type=pytesseract.Output.DICT
+        )
+
+        text_count = 0
+        total_chars = 0
+        low_confidence = 0
+        suspicious_cutoff = 0
+
+        n = len(data.get("text", []))
+        for i in range(n):
+            text = (data["text"][i] or "").strip()
+            if not text:
+                continue
+            text_count += 1
+            total_chars += len(text)
+
+            conf_raw = data["conf"][i] if i < len(data["conf"]) else "-1"
+            try:
+                conf = float(conf_raw)
+            except (ValueError, TypeError):
+                conf = -1
+            if 0 <= conf < 50:
+                low_confidence += 1
+
+            # Box position
+            x = data["left"][i]
+            y = data["top"][i]
+            bw = data["width"][i]
+            bh = data["height"][i]
+            # Suspicious if box starts/ends within 10px of image edge
+            edge_margin = 10
+            if x < edge_margin or y < edge_margin or (x + bw) > (w - edge_margin) or (y + bh) > (h - edge_margin):
+                suspicious_cutoff += 1
+
+        return {
+            "text_count": text_count,
+            "total_chars": total_chars,
+            "low_confidence": low_confidence,
+            "suspicious_cutoff": suspicious_cutoff,
+        }
+    except Exception as e:
+        return {"error": f"ocr failed: {e}"}
+
+
+def compute_slide_metrics(image_path: str) -> dict:
+    """Combine pixel metrics + OCR into one per-slide diagnostic."""
+    pixel = _pixel_metrics(image_path)
+    ocr = _ocr_boxes(image_path)
+
+    issues = []
+    if isinstance(pixel, dict) and "empty_ratio" in pixel:
+        if pixel["empty_ratio"] > 0.55:
+            issues.append(f"빈 공간 과다 ({int(pixel['empty_ratio']*100)}%) — 콘텐츠 밀도 부족")
+        if pixel["color_variance"] < 15:
+            issues.append(f"색상 단조로움 (variance={pixel['color_variance']}) — 다크/라이트 대비 부족")
+        if pixel["edge_density"] < 0.005:
+            issues.append(f"요소 부족 (edge_density={pixel['edge_density']}) — 시각 요소 거의 없음")
+
+    if isinstance(ocr, dict) and "text_count" in ocr:
+        if ocr["text_count"] < 3:
+            issues.append(f"텍스트 부족 ({ocr['text_count']}개 블록) — 슬라이드에 내용이 거의 없음")
+        if ocr["low_confidence"] > max(2, ocr["text_count"] // 3):
+            issues.append(f"저신뢰 텍스트 {ocr['low_confidence']}개 — 가독성 불량 또는 텍스트 잘림 의심")
+        if ocr["suspicious_cutoff"] > 0:
+            issues.append(f"경계 근접 텍스트 {ocr['suspicious_cutoff']}개 — 잘림 가능성")
+
+    return {
+        "pixel": pixel,
+        "ocr": ocr,
+        "issues": issues,
+        "passed": len(issues) == 0,
+    }
+
+
 VISUAL_QA_PROMPT = """당신은 프레젠테이션 시각 검수 전문가입니다.
 
 **철학: 문제가 있다고 가정하라. 당신의 일은 그것을 찾는 것이다.**
@@ -430,12 +584,52 @@ issues가 빈 배열이면 "완벽하다" — 그러나 정말로 그런지 한 
 JSON만 출력. 마크다운 금지."""
 
 
+# Per-process Vision result cache: image hash → single-slide eval result.
+# Reused across Fix Loop iterations so unchanged slides are NOT re-evaluated.
+_VISION_CACHE: dict = {}
+
+
+def _image_hash(b64: str) -> str:
+    """Fast content hash for base64 image (first/last chunks + length)."""
+    import hashlib
+    # Hash the full b64 — safer than sampling
+    return hashlib.sha1(b64.encode("utf-8")).hexdigest()
+
+
 async def _vision_eval_batch(images_b64: list, start_num: int, api_key: str) -> dict:
-    """Evaluate a batch of slide images via Claude Vision."""
+    """Evaluate a batch of slide images via Claude Vision with caching.
+
+    Uses _VISION_CACHE keyed by image hash — unchanged slides skip the API call.
+    Returns aggregated {slides: [...], overall_verdict: ...} in the same shape
+    as the direct API response.
+    """
     import httpx
-    prompt = VISUAL_QA_PROMPT.format(n=len(images_b64))
-    content = [{"type": "text", "text": prompt + f"\n\n슬라이드 번호는 {start_num}부터 시작합니다."}]
-    for b64 in images_b64:
+
+    # Separate cached slides from those needing fresh eval
+    to_eval = []
+    to_eval_nums = []
+    cached_results = []
+    for i, b64 in enumerate(images_b64):
+        slide_num = start_num + i
+        h = _image_hash(b64)
+        if h in _VISION_CACHE:
+            cached = dict(_VISION_CACHE[h])
+            cached["slide_num"] = slide_num  # re-label
+            cached_results.append(cached)
+            print(f"[visual_qa] Cache hit for slide {slide_num} (hash {h[:8]})")
+        else:
+            to_eval.append((i, b64, slide_num, h))
+
+    # If nothing to eval, return cached only
+    if not to_eval:
+        return {"slides": cached_results, "overall_verdict": "(all slides cached)"}
+
+    # Build Vision request only for uncached slides
+    uncached_b64 = [t[1] for t in to_eval]
+    uncached_start = to_eval[0][2]
+    prompt = VISUAL_QA_PROMPT.format(n=len(uncached_b64))
+    content = [{"type": "text", "text": prompt + f"\n\n슬라이드 번호는 {uncached_start}부터 시작합니다."}]
+    for b64 in uncached_b64:
         content.append({
             "type": "image_url",
             "image_url": {"url": f"data:image/jpeg;base64,{b64}"},
@@ -458,7 +652,23 @@ async def _vision_eval_batch(images_b64: list, start_num: int, api_key: str) -> 
             text = text.split("```")[1]
             if text.startswith("json"):
                 text = text[4:]
-        return json.loads(text)
+        fresh = json.loads(text)
+
+    # Cache fresh results by hash
+    fresh_slides = fresh.get("slides", [])
+    for fresh_slide, (_, _, slide_num, h) in zip(fresh_slides, to_eval):
+        cache_entry = dict(fresh_slide)
+        cache_entry["slide_num"] = slide_num
+        _VISION_CACHE[h] = cache_entry
+
+    # Merge cached + fresh, sorted by slide_num
+    all_slides = cached_results + [dict(s, slide_num=t[2]) for s, t in zip(fresh_slides, to_eval)]
+    all_slides.sort(key=lambda s: s.get("slide_num", 999))
+
+    return {
+        "slides": all_slides,
+        "overall_verdict": fresh.get("overall_verdict", ""),
+    }
 
 
 async def visual_qa(pptx_path: str, project_dir: str, api_key: str) -> dict:
@@ -505,6 +715,15 @@ async def visual_qa(pptx_path: str, project_dir: str, api_key: str) -> dict:
     print(f"[visual_qa] Found {len(slide_images)} slide images")
     if not slide_images:
         return {"passed": True, "skipped": True, "reason": "슬라이드 이미지 없음"}
+
+    # Step 2.5: Pixel-level metrics (OCR + opencv) for each slide
+    print(f"[visual_qa] Computing pixel metrics + OCR for {len(slide_images)} slides...")
+    pixel_results = {}
+    for idx, img_path in enumerate(slide_images, 1):
+        pixel_results[str(idx)] = compute_slide_metrics(img_path)
+    _save_json(project_dir, "pixel_metrics.json", pixel_results)
+    total_pixel_issues = sum(len(r.get("issues", [])) for r in pixel_results.values())
+    print(f"[visual_qa] Pixel-level issues: {total_pixel_issues}")
 
     # Step 3: Load ALL images as base64
     all_b64 = []
@@ -570,19 +789,43 @@ async def visual_qa(pptx_path: str, project_dir: str, api_key: str) -> dict:
                 fix = issue.get("fix", str(issue)) if isinstance(issue, dict) else str(issue)
                 flat_issues.append(f"Slide {num} [{issue_type}] {where}: {fix}")
 
+    # Merge pixel-level issues into per_slide_issues
+    pixel_issues_merged = 0
+    for num_str, metrics in pixel_results.items():
+        px_issues = metrics.get("issues", [])
+        if not px_issues:
+            continue
+        if num_str not in per_slide_issues:
+            per_slide_issues[num_str] = []
+        for msg in px_issues:
+            per_slide_issues[num_str].append({
+                "type": "pixel_metric",
+                "where": "슬라이드 전체",
+                "severity": "warning",
+                "fix": msg,
+            })
+            flat_issues.append(f"Slide {num_str} [pixel] {msg}")
+            pixel_issues_merged += 1
+
     overall = sum(s["avg"] for s in per_slide_avg) / len(per_slide_avg) if per_slide_avg else 0
-    PASS_THRESHOLD = 7.0  # stricter than before
+    # Penalize overall score based on pixel issues (max -1.5 points)
+    pixel_penalty = min(1.5, pixel_issues_merged * 0.15)
+    overall = max(0, overall - pixel_penalty)
+
+    PASS_THRESHOLD = 7.0
     passed = overall >= PASS_THRESHOLD
 
     return {
         "passed": passed,
         "overall_score": round(overall, 1),
+        "pixel_penalty": round(pixel_penalty, 2),
         "threshold": PASS_THRESHOLD,
         "total_slides": len(slide_images),
         "slide_scores": per_slide_avg,
         "per_slide_issues": per_slide_issues,
         "issues": flat_issues,
         "verdicts": overall_verdicts,
+        "pixel_metrics": pixel_results,
     }
 
 
