@@ -13,6 +13,54 @@
 // INTERNAL HELPERS (not exported)
 // =====================================================
 
+// =====================================================
+// COLOR CONTRAST HELPERS
+// =====================================================
+
+/** Parse 6-char hex to {r, g, b} */
+function hexToRgb(hex) {
+  var h = String(hex).replace(/^#/, "").slice(0, 6);
+  var num = parseInt(h, 16);
+  if (isNaN(num)) return { r: 0, g: 0, b: 0 };
+  return { r: (num >> 16) & 255, g: (num >> 8) & 255, b: num & 255 };
+}
+
+/** Relative luminance (WCAG 2.1) */
+function luminance(rgb) {
+  var channels = [rgb.r, rgb.g, rgb.b].map(function (c) {
+    var s = c / 255;
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+  });
+  return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+}
+
+/** Contrast ratio between two hex colors */
+function contrastRatio(hex1, hex2) {
+  var l1 = luminance(hexToRgb(hex1));
+  var l2 = luminance(hexToRgb(hex2));
+  var lighter = Math.max(l1, l2);
+  var darker = Math.min(l1, l2);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+/**
+ * Ensure text color has sufficient contrast against background.
+ * If contrast ratio < minRatio, returns white or dark fallback.
+ * @param {string} textColor - hex text color
+ * @param {string} bgColor - hex background color
+ * @param {number} [minRatio=4.5] - minimum contrast ratio (4.5 for normal text, 3 for large)
+ * @returns {string} safe text color hex
+ */
+function ensureContrast(textColor, bgColor, minRatio) {
+  minRatio = minRatio || 4.5;
+  textColor = textColor || "222222";
+  bgColor = bgColor || "FFFFFF";
+  if (contrastRatio(textColor, bgColor) >= minRatio) return textColor;
+  // Pick white or dark based on bg luminance
+  var bgLum = luminance(hexToRgb(bgColor));
+  return bgLum < 0.5 ? "FFFFFF" : "222222";
+}
+
 /** Card style factory — fresh object every call to avoid EMU mutation */
 function cardStyle(COLORS, extra) {
   extra = extra || {};
@@ -44,6 +92,21 @@ function sourceText(sources, COLORS, FONTS) {
   return parts;
 }
 
+/**
+ * Get safe accent color for use on a given background.
+ * For large text (headings, KPI values), use minRatio=3.
+ * For small text (body), use minRatio=4.5.
+ */
+function safeAccent(COLORS, bgColor, minRatio) {
+  bgColor = bgColor || COLORS.bg || "F1F5F9";
+  minRatio = minRatio || 3;
+  var accent = COLORS.accent || "3B82F6";
+  if (contrastRatio(accent, bgColor) >= minRatio) return accent;
+  // Fallback: pick a dark or contrasting alternative
+  var bgLum = luminance(hexToRgb(bgColor));
+  return bgLum >= 0.5 ? "1E3A5F" : "3B82F6";
+}
+
 /** Grid columns helper — returns array of { x, w } for n equal columns */
 function gridColumns(n, opts) {
   opts = opts || {};
@@ -64,26 +127,28 @@ function gridColumns(n, opts) {
 function titleSlide(deck, data, ds) {
   const { COLORS, FONTS } = ds;
   const sl = deck.addSlide();
-  sl.background = { color: COLORS.primary || COLORS.accent || "1E293B" };
+  var bgColor = COLORS.primary || COLORS.accent || "1E293B";
+  sl.background = { color: bgColor };
+  var textOnBg = ensureContrast(COLORS.white || "FFFFFF", bgColor, 4.5);
 
   if (data.badge) {
     sl.addText(data.badge, {
       x: 0.8, y: 0.8, w: 3, h: 0.4,
-      fontSize: 12, fontFace: FONTS.body, color: COLORS.white || "FFFFFF",
+      fontSize: 12, fontFace: FONTS.body, color: textOnBg,
       align: "left",
     });
   }
 
   sl.addText(data.title, {
     x: 0.8, y: 1.6, w: 8.4, h: 1.4,
-    fontSize: 36, fontFace: FONTS.heading, color: COLORS.white || "FFFFFF",
+    fontSize: 36, fontFace: FONTS.heading, color: textOnBg,
     bold: true, align: "center", valign: "middle", shrinkText: true,
   });
 
   if (data.subtitle) {
     sl.addText(data.subtitle, {
       x: 0.8, y: 3.2, w: 8.4, h: 0.7,
-      fontSize: 16, fontFace: FONTS.body, color: COLORS.white || "FFFFFF",
+      fontSize: 16, fontFace: FONTS.body, color: textOnBg,
       align: "center", valign: "middle", shrinkText: true,
     });
   }
@@ -91,7 +156,7 @@ function titleSlide(deck, data, ds) {
   if (data.date) {
     sl.addText(data.date, {
       x: 0.8, y: 4.4, w: 3, h: 0.5,
-      fontSize: 14, fontFace: FONTS.body, color: COLORS.white || "FFFFFF",
+      fontSize: 14, fontFace: FONTS.body, color: textOnBg,
       align: "left",
     });
   }
@@ -154,24 +219,29 @@ function tableOfContents(deck, data, ds) {
 function sectionDivider(deck, data, ds) {
   const { COLORS, FONTS } = ds;
   const sl = deck.addSlide();
-  sl.background = { color: COLORS.accent || "3B82F6" };
+  var bgColor = COLORS.accent || "3B82F6";
+  sl.background = { color: bgColor };
+  var textOnBg = ensureContrast(COLORS.white || "FFFFFF", bgColor, 4.5);
+  // Number uses a slightly different shade for visual depth
+  var numColor = ensureContrast(COLORS.accentDark || "1E3A5F", bgColor, 1.5);
 
   sl.addText(String(data.number), {
     x: 0.8, y: 1.6, w: 2, h: 1,
-    fontSize: 60, fontFace: FONTS.heading, color: COLORS.accentDark || "1E3A5F",
+    fontSize: 60, fontFace: FONTS.heading, color: numColor,
     bold: true, align: "left",
   });
 
   sl.addText(data.title, {
     x: 0.8, y: 2.6, w: 8, h: 0.8,
-    fontSize: 30, fontFace: FONTS.heading, color: COLORS.white || "FFFFFF",
+    fontSize: 30, fontFace: FONTS.heading, color: textOnBg,
     bold: true, align: "left", shrinkText: true,
   });
 
   if (data.subtitle) {
     sl.addText(data.subtitle, {
       x: 0.8, y: 3.4, w: 8, h: 0.5,
-      fontSize: 14, fontFace: FONTS.body, color: COLORS.white ? (COLORS.white + "CC") : "FFFFFFCC",
+      fontSize: 14, fontFace: FONTS.body, color: textOnBg,
+      transparency: 20,
       align: "left",
     });
   }
@@ -187,7 +257,10 @@ function sectionDivider(deck, data, ds) {
 function kpiCards(deck, data, ds) {
   const { COLORS, FONTS } = ds;
   const sl = deck.addSlide();
-  sl.background = { color: COLORS.bg || "F1F5F9" };
+  var bgColor = COLORS.bg || "F1F5F9";
+  sl.background = { color: bgColor };
+  var accentOnWhite = safeAccent(COLORS, COLORS.white || "FFFFFF", 3);
+  var textDark = ensureContrast(COLORS.textDark || "222222", COLORS.white || "FFFFFF", 4.5);
 
   sl.addText(data.title, {
     x: 0.7, y: 0.35, w: 8.6, h: 0.55,
@@ -222,13 +295,13 @@ function kpiCards(deck, data, ds) {
 
     sl.addText(card.value, {
       x: col.x, y: cardY + 0.3, w: col.w, h: 0.9,
-      fontSize: 36, fontFace: FONTS.heading, color: COLORS.accent || "3B82F6",
+      fontSize: 36, fontFace: FONTS.heading, color: accentOnWhite,
       bold: true, align: "center", valign: "middle", shrinkText: true,
     });
 
     sl.addText(card.label, {
       x: col.x + 0.2, y: cardY + 1.3, w: col.w - 0.4, h: 0.5,
-      fontSize: 13, fontFace: FONTS.heading, color: COLORS.textDark || "222222",
+      fontSize: 13, fontFace: FONTS.heading, color: textDark,
       bold: true, align: "center", valign: "middle", shrinkText: true,
     });
 
@@ -248,7 +321,7 @@ function kpiCards(deck, data, ds) {
     if (card.subValue) {
       sl.addText(card.subValue, {
         x: col.x + 0.2, y: cardY + 2.5, w: col.w - 0.4, h: 0.35,
-        fontSize: 11, fontFace: FONTS.body, color: COLORS.accent || "3B82F6",
+        fontSize: 11, fontFace: FONTS.body, color: accentOnWhite,
         align: "center", valign: "middle", bold: true,
       });
     }
@@ -921,29 +994,33 @@ function timeline(deck, data, ds) {
 function closingSlide(deck, data, ds) {
   const { COLORS, FONTS } = ds;
   const sl = deck.addSlide();
-  sl.background = { color: COLORS.primary || COLORS.accent || "1E293B" };
+  var bgColor = COLORS.primary || COLORS.accent || "1E293B";
+  sl.background = { color: bgColor };
+  var textOnBg = ensureContrast(COLORS.white || "FFFFFF", bgColor, 4.5);
 
   sl.addText(data.title, {
     x: 0.8, y: 1.4, w: 8.4, h: 1.2,
-    fontSize: 36, fontFace: FONTS.heading, color: COLORS.white || "FFFFFF",
+    fontSize: 36, fontFace: FONTS.heading, color: textOnBg,
     bold: true, align: "center", valign: "middle", shrinkText: true,
   });
 
   if (data.subtitle) {
     sl.addText(data.subtitle, {
       x: 0.8, y: 2.7, w: 8.4, h: 0.6,
-      fontSize: 16, fontFace: FONTS.body, color: COLORS.white || "FFFFFF",
+      fontSize: 16, fontFace: FONTS.body, color: textOnBg,
       align: "center", valign: "middle",
     });
   }
 
   if (data.cta) {
+    var ctaBg = COLORS.accent || "3B82F6";
+    var ctaText = ensureContrast(COLORS.white || "FFFFFF", ctaBg, 4.5);
     sl.addText(data.cta, {
       x: 3.0, y: 3.5, w: 4.0, h: 0.5,
-      fontSize: 14, fontFace: FONTS.heading, color: COLORS.white || "FFFFFF",
+      fontSize: 14, fontFace: FONTS.heading, color: ctaText,
       bold: true, align: "center", valign: "middle",
       shape: deck.shapes.ROUNDED_RECTANGLE,
-      fill: { color: COLORS.accent || "3B82F6" },
+      fill: { color: ctaBg },
       rectRadius: 0.1,
     });
   }
@@ -951,7 +1028,7 @@ function closingSlide(deck, data, ds) {
   if (data.contact) {
     sl.addText(data.contact, {
       x: 0.8, y: 4.2, w: 8.4, h: 0.5,
-      fontSize: 12, fontFace: FONTS.body, color: COLORS.white || "FFFFFF",
+      fontSize: 12, fontFace: FONTS.body, color: textOnBg,
       align: "center", valign: "middle",
     });
   }

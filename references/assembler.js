@@ -4,6 +4,134 @@ const fs = require("fs");
 const pptxgen = require("pptxgenjs");
 const components = require(path.join(__dirname, "slide_components.js"));
 
+// =====================================================
+// COLOR CONTRAST SAFETY LAYER
+// =====================================================
+
+/** Parse 6-char hex to {r, g, b} */
+function hexToRgb(hex) {
+  const h = String(hex).replace(/^#/, "").slice(0, 6);
+  const num = parseInt(h, 16);
+  if (isNaN(num)) return { r: 0, g: 0, b: 0 };
+  return { r: (num >> 16) & 255, g: (num >> 8) & 255, b: num & 255 };
+}
+
+/** Relative luminance (WCAG 2.1) */
+function luminance(rgb) {
+  const [rs, gs, bs] = [rgb.r, rgb.g, rgb.b].map(function (c) {
+    const s = c / 255;
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+  });
+  return 0.2126 * rs + 0.7152 * gs + 0.0722 * bs;
+}
+
+/** Contrast ratio between two hex colors (1:1 to 21:1) */
+function contrastRatio(hex1, hex2) {
+  const l1 = luminance(hexToRgb(hex1));
+  const l2 = luminance(hexToRgb(hex2));
+  const lighter = Math.max(l1, l2);
+  const darker = Math.min(l1, l2);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+/** Is this color "dark"? (luminance < 0.35) */
+function isDark(hex) {
+  return luminance(hexToRgb(hex)) < 0.35;
+}
+
+/** Sanitize hex: strip #, truncate to 6 chars, validate */
+function sanitizeHex(hex) {
+  if (!hex || typeof hex !== "string") return null;
+  const clean = hex.replace(/^#/, "").slice(0, 6);
+  if (!/^[0-9A-Fa-f]{6}$/.test(clean)) return null;
+  return clean;
+}
+
+/** Validate and fix designSystem colors for safe contrast */
+function sanitizeDesignSystem(ds) {
+  if (!ds || !ds.COLORS) return ds;
+  const C = ds.COLORS;
+
+  // Sanitize all hex values (strip #, fix 8-char, validate)
+  Object.keys(C).forEach(function (key) {
+    if (typeof C[key] === "string") {
+      const clean = sanitizeHex(C[key]);
+      if (clean) C[key] = clean;
+    }
+  });
+
+  // Ensure essential colors exist
+  if (!C.white) C.white = "FFFFFF";
+  if (!C.textDark) C.textDark = "222222";
+  if (!C.textMid) C.textMid = "555555";
+  if (!C.textLight) C.textLight = "888888";
+  if (!C.bg) C.bg = "F1F5F9";
+  if (!C.divider) C.divider = "D4D1CA";
+
+  // RULE 1: textDark must be readable on bg (min 4.5:1)
+  if (contrastRatio(C.textDark, C.bg) < 4.5) {
+    console.warn("[contrast] textDark/bg contrast too low, forcing textDark=222222");
+    C.textDark = "222222";
+  }
+
+  // RULE 2: textDark must be readable on white cards
+  if (contrastRatio(C.textDark, C.white) < 4.5) {
+    console.warn("[contrast] textDark/white contrast too low, forcing textDark=222222");
+    C.textDark = "222222";
+  }
+
+  // RULE 3: accent must be visible on bg (min 3:1 for large text)
+  if (C.accent && contrastRatio(C.accent, C.bg) < 3) {
+    console.warn("[contrast] accent/bg contrast too low, darkening accent");
+    // Darken accent by reducing each channel by 30%
+    const rgb = hexToRgb(C.accent);
+    const darken = function (v) { return Math.max(0, Math.round(v * 0.6)); };
+    C.accent = [darken(rgb.r), darken(rgb.g), darken(rgb.b)]
+      .map(function (v) { return v.toString(16).padStart(2, "0"); }).join("");
+  }
+
+  // RULE 4: accent must be visible on white cards (min 3:1)
+  if (C.accent && contrastRatio(C.accent, C.white) < 3) {
+    console.warn("[contrast] accent/white contrast too low, darkening accent");
+    const rgb = hexToRgb(C.accent);
+    const darken = function (v) { return Math.max(0, Math.round(v * 0.6)); };
+    C.accent = [darken(rgb.r), darken(rgb.g), darken(rgb.b)]
+      .map(function (v) { return v.toString(16).padStart(2, "0"); }).join("");
+  }
+
+  // RULE 5: white text must be readable on primary (for title/closing slides)
+  if (C.primary && contrastRatio(C.white, C.primary) < 4.5) {
+    console.warn("[contrast] white/primary contrast too low, darkening primary");
+    const rgb = hexToRgb(C.primary);
+    const darken = function (v) { return Math.max(0, Math.round(v * 0.5)); };
+    C.primary = [darken(rgb.r), darken(rgb.g), darken(rgb.b)]
+      .map(function (v) { return v.toString(16).padStart(2, "0"); }).join("");
+  }
+
+  // RULE 6: white text must be readable on accent (for section dividers)
+  if (C.accent && contrastRatio(C.white, C.accent) < 3) {
+    console.warn("[contrast] white/accent contrast too low for dividers, darkening accent");
+    const rgb = hexToRgb(C.accent);
+    const darken = function (v) { return Math.max(0, Math.round(v * 0.5)); };
+    C.accent = [darken(rgb.r), darken(rgb.g), darken(rgb.b)]
+      .map(function (v) { return v.toString(16).padStart(2, "0"); }).join("");
+  }
+
+  // RULE 7: Ensure bg is actually light (luminance > 0.5), else reset
+  if (isDark(C.bg)) {
+    console.warn("[contrast] bg is too dark, resetting to F1F5F9");
+    C.bg = "F1F5F9";
+  }
+
+  // Provide chart colors if missing
+  if (!C.chartTeal) C.chartTeal = "20808D";
+  if (!C.chartRust) C.chartRust = "A84B2F";
+  if (!C.chartGold) C.chartGold = "FFC553";
+
+  console.log("[contrast] Validated designSystem colors:", JSON.stringify(C));
+  return ds;
+}
+
 async function main() {
   const jsonPath = process.argv[2];
   if (!jsonPath) {
@@ -12,7 +140,7 @@ async function main() {
   }
 
   const spec = JSON.parse(fs.readFileSync(jsonPath, "utf-8"));
-  const ds = spec.designSystem;
+  const ds = sanitizeDesignSystem(spec.designSystem);
   const slides = spec.slides;
 
   const deck = new pptxgen();

@@ -1,0 +1,67 @@
+{
+  "designSystem": {
+    "COLORS": {
+      "primary": "#2E7D32",
+      "secondary": "81C784",
+      "accent": "A5D6A7",
+      "white": "FFFFFF",
+      "bg": "E8F5E9",
+      "textDark": "4CAF50",
+      "textMid": "66BB6A",
+      "textLight": "81C784"
+    },
+    "FONTS": {
+      "heading": "Pretendard",
+      "body": "Pretendard"
+    }
+  },
+  "slides": [
+    {
+      "layout": "titleSlide",
+      "data": {
+        "title": "AI 시대의 교육 혁신",
+        "subtitle": "2026년 글로벌 에듀테크 시장 분석",
+        "date": "2026.04"
+      }
+    },
+    {
+      "layout": "tableOfContents",
+      "data": {
+        "title": "목차",
+        "items": [
+          {"number": "01", "text": "글로벌 에듀테크 시장 현황", "description": "시장 규모 및 성장 전망"},
+          {"number": "02", "text": "AI 기반 교육 트렌드", "description": "개인화 학습, 적응형 평가"},
+          {"number": "03", "text": "주요 기업 분석", "description": "Coursera, Duolingo, Khan Academy"}
+        ]
+      }
+    },
+    {
+      "layout": "sectionDivider",
+      "data": {
+        "number": "01",
+        "title": "글로벌 에듀테크 시장 현황",
+        "subtitle": "시장 규모, 성장률, 지역별 동향"
+      }
+    },
+    {
+      "layout": "kpiCards",
+      "data": {
+        "title": "글로벌 에듀테크 시장 규모",
+        "subtitle": "2025년 기준 주요 시장 지표",
+        "cards": [
+          {"value": "$340B", "label": "글로벌 시장 규모", "description": "2025년 기준 전체 에듀테크 시장", "subValue": "CAGR 16.3%"},
+          {"value": "$89B", "label": "AI 에듀테크", "description": "AI 기반 교육 솔루션 시장", "subValue": "2030년 $200B 전망"},
+          {"value": "1.5B", "label": "글로벌 학습자", "description": "온라인 학습 플랫폼 이용자", "subValue": "전년 대비 23% 증가"}
+        ]
+      }
+    },
+    {
+      "layout": "closingSlide",
+      "data": {
+        "title": "감사합니다",
+        "subtitle": "AI 교육 혁신을 함께 만들어 갑니다",
+        "cta": "문의: edu@example.com"
+      }
+    }
+  ]
+}

@@ -239,6 +239,12 @@ def build_plan_prompt(intake: dict, research_data: dict) -> str:
 - 모든 슬라이드에 리서치 데이터의 구체적 수치/통계/사례 반영
 - 빈 내용 금지 — 모든 슬라이드에 구체적 데이터 포함
 - Layout Type 10개 중 최소 7개 이상 활용하여 시각적 다양성 확보
+
+## ★ Design System 색상 규칙 (필수)
+- Primary Color: 반드시 어두운 색 (1E293B, 0F172A 등) — 타이틀/클로징 배경에 사용
+- Background: 반드시 밝은 색 (F8FAFC, F1F5F9, FFFFFF 등) — 콘텐츠 슬라이드 배경
+- Accent: 중간 톤의 선명한 색 — 흰 카드 위에서 잘 보여야 함 (밝은 노랑/연두 금지)
+- textDark: 222222 또는 1E293B — 절대 밝은 색 금지
 """
 
 
@@ -378,7 +384,23 @@ def build_slides_json_prompt(slide_plan: str, research_data: dict, intake: dict)
 - tableOfContents의 items에 description으로 각 섹션 요약 한줄 추가
 - chartBar/chartLine에 insight 필드로 차트 핵심 해석 1~2문장 추가
 - JSON만 출력하라. 설명 없이 JSON만.
-- 모든 hex 색상에 # 금지."""
+- 모든 hex 색상에 # 금지.
+
+## ★ 색상 대비 필수 규칙 (위반 시 슬라이드 가독성 0)
+- **bg(배경)는 반드시 밝은 색 사용** — F1F5F9, F8FAFC, FFFFFF 등 (luminance > 0.7)
+- **textDark는 반드시 어두운 색** — 222222, 1E293B 등 (bg 위에서 대비 4.5:1 이상)
+- **primary는 반드시 어두운 색** — 타이틀/클로징 슬라이드 배경으로 사용됨. 흰 텍스트가 보여야 함 (대비 4.5:1 이상)
+- **accent는 중간~어두운 색** — 흰색 카드 위에서 잘 보여야 함 (대비 3:1 이상). 밝은 노랑(FFxx), 밝은 초록(90xx) 금지
+- 절대 금지 조합: 초록 배경+검은 글씨, 밝은 accent+밝은 bg, 어두운 bg+어두운 텍스트
+- 안전한 기본값: primary=1E293B, bg=F8FAFC, accent=3B82F6, textDark=222222
+
+## ★ 콘텐츠 밀도 필수 규칙
+- **kpiCards**: 반드시 3~4개 카드, 모든 카드에 value+label+description+subValue 전부 채워라
+- **twoColumn/comparison**: 좌우 각 최소 4개 항목 (3개 미만 금지)
+- **iconGrid**: 최소 4개 아이템, heading+description 모두 채워라
+- **chartBar/chartLine**: 반드시 3개 이상 데이터 포인트 + insight 필드 작성
+- **dataTable**: 최소 3행 이상
+- **모든 슬라이드에 subtitle 작성** (titleSlide, closingSlide 제외)"""
 
 
 def extract_json(raw: str) -> dict:
