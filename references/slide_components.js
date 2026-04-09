@@ -1620,6 +1620,227 @@ function mixedDataCard(deck, data, ds) {
 }
 
 // =====================================================
+// 21. COMPOSITE (multi-zone flexible layout)
+// =====================================================
+
+const ARRANGEMENTS = {
+  "top-bottom": [
+    { x: 0.5, y: 1.0, w: 9.0, h: 1.8 },
+    { x: 0.5, y: 3.0, w: 9.0, h: 1.8 },
+  ],
+  "left-right": [
+    { x: 0.5, y: 1.0, w: 4.3, h: 3.7 },
+    { x: 5.2, y: 1.0, w: 4.3, h: 3.7 },
+  ],
+  "top-split-bottom": [
+    { x: 0.5, y: 1.0, w: 9.0, h: 1.5 },
+    { x: 0.5, y: 2.7, w: 4.3, h: 2.1 },
+    { x: 5.2, y: 2.7, w: 4.3, h: 2.1 },
+  ],
+  "grid-2x2": [
+    { x: 0.5, y: 1.0, w: 4.3, h: 1.7 },
+    { x: 5.2, y: 1.0, w: 4.3, h: 1.7 },
+    { x: 0.5, y: 2.9, w: 4.3, h: 1.7 },
+    { x: 5.2, y: 2.9, w: 4.3, h: 1.7 },
+  ],
+  "top-bottom-bottom": [
+    { x: 0.5, y: 1.0, w: 9.0, h: 1.2 },
+    { x: 0.5, y: 2.4, w: 9.0, h: 1.2 },
+    { x: 0.5, y: 3.8, w: 9.0, h: 1.0 },
+  ],
+};
+
+function renderZone(deck, sl, zoneType, zoneData, rect, ds) {
+  const { COLORS, FONTS } = ds;
+  const x = rect.x;
+  const y = rect.y;
+  const w = rect.w;
+  const h = rect.h;
+
+  // Card background for the zone
+  sl.addShape(deck.shapes.ROUNDED_RECTANGLE, Object.assign({ x: x, y: y, w: w, h: h }, cardStyle(COLORS)));
+
+  switch (zoneType) {
+    case "kpiRow": {
+      const cards = zoneData.cards || [];
+      const gap = 0.15;
+      const cardW = (w - 0.4 - gap * (cards.length - 1)) / cards.length;
+      cards.forEach(function(card, i) {
+        const cx = x + 0.2 + i * (cardW + gap);
+        sl.addText(String(card.value), {
+          x: cx, y: y + 0.1, w: cardW, h: h * 0.55,
+          fontSize: 24, fontFace: FONTS.heading, color: COLORS.accent || "3B82F6",
+          bold: true, align: "center", valign: "middle", shrinkText: true,
+        });
+        sl.addText(String(card.label), {
+          x: cx, y: y + h * 0.55, w: cardW, h: h * 0.35,
+          fontSize: 10, fontFace: FONTS.body, color: COLORS.textMid || "555555",
+          align: "center", valign: "top", shrinkText: true,
+        });
+      });
+      break;
+    }
+    case "bulletCard": {
+      const color = zoneData.color || COLORS.accent || "3B82F6";
+      sl.addText(zoneData.heading || "", {
+        x: x + 0.2, y: y + 0.1, w: w - 0.4, h: 0.35,
+        fontSize: 13, fontFace: FONTS.heading, color: color,
+        bold: true, align: "left", valign: "middle",
+      });
+      const runs = [];
+      (zoneData.items || []).forEach(function(item) {
+        runs.push({ text: "\u2022  ", options: { color: color, bold: true, fontSize: 11, fontFace: FONTS.body } });
+        runs.push({ text: String(item), options: { fontSize: 11, fontFace: FONTS.body, color: COLORS.textDark || "222222", breakLine: true } });
+      });
+      if (runs.length > 0) {
+        sl.addText(runs, {
+          x: x + 0.2, y: y + 0.5, w: w - 0.4, h: h - 0.6,
+          valign: "top", shrinkText: true,
+        });
+      }
+      break;
+    }
+    case "chartBar": {
+      const chartColors = [COLORS.accent || "3B82F6", COLORS.chartTeal || "20808D", COLORS.chartRust || "A84B2F"];
+      const chartData = (zoneData.datasets || []).map(function(d) {
+        return { name: d.name, labels: zoneData.labels, values: d.values };
+      });
+      if (chartData.length > 0) {
+        sl.addChart(deck.charts.BAR, chartData, {
+          x: x + 0.1, y: y + 0.1, w: w - 0.2, h: h - 0.2,
+          showValue: true, valueFontSize: 8, chartColors: chartColors,
+          catAxisLabelFontSize: 9, valAxisLabelFontSize: 8,
+          catGridLine: { style: "none" }, valGridLine: { color: COLORS.divider || "D4D1CA", style: "dash" },
+          showLegend: chartData.length > 1, legendFontSize: 8,
+        });
+      }
+      break;
+    }
+    case "chartLine": {
+      const chartColors = [COLORS.accent || "3B82F6", COLORS.chartTeal || "20808D"];
+      const chartData = (zoneData.datasets || []).map(function(d) {
+        return { name: d.name, labels: zoneData.labels, values: d.values };
+      });
+      if (chartData.length > 0) {
+        sl.addChart(deck.charts.LINE, chartData, {
+          x: x + 0.1, y: y + 0.1, w: w - 0.2, h: h - 0.2,
+          lineSmooth: true, showMarker: true, lineDataSymbolSize: 5,
+          chartColors: chartColors,
+          catAxisLabelFontSize: 9, valAxisLabelFontSize: 8,
+          catGridLine: { style: "none" }, valGridLine: { color: COLORS.divider || "D4D1CA", style: "dash" },
+          showLegend: chartData.length > 1, legendFontSize: 8,
+        });
+      }
+      break;
+    }
+    case "dataTable": {
+      const headers = zoneData.headers || [];
+      const rows = zoneData.rows || [];
+      const headerRow = headers.map(function(hdr) {
+        return { text: hdr, options: { bold: true, color: COLORS.white || "FFFFFF", fill: { color: COLORS.accent || "3B82F6" }, fontSize: 10, align: "center" } };
+      });
+      const dataRows = rows.map(function(row) {
+        return row.map(function(cell) {
+          return { text: String(cell), options: { fontSize: 10, align: "center" } };
+        });
+      });
+      const allRows = [headerRow].concat(dataRows);
+      const colW = headers.map(function() { return (w - 0.4) / headers.length; });
+      sl.addTable(allRows, {
+        x: x + 0.2, y: y + 0.15, w: w - 0.4,
+        colW: colW,
+        border: { type: "solid", color: COLORS.divider || "D4D1CA", pt: 0.5 },
+        fontFace: FONTS.body, color: COLORS.textDark || "222222", valign: "middle",
+      });
+      break;
+    }
+    case "textBlock": {
+      sl.addText(zoneData.heading || "", {
+        x: x + 0.2, y: y + 0.1, w: w - 0.4, h: 0.35,
+        fontSize: 13, fontFace: FONTS.heading, color: COLORS.accent || "3B82F6",
+        bold: true, align: "left",
+      });
+      sl.addText(String(zoneData.text || ""), {
+        x: x + 0.2, y: y + 0.5, w: w - 0.4, h: h - 0.6,
+        fontSize: 11, fontFace: FONTS.body, color: COLORS.textDark || "222222",
+        align: "left", valign: "top", shrinkText: true,
+      });
+      break;
+    }
+    case "quoteBlock": {
+      sl.addText("\u201C", {
+        x: x + 0.1, y: y, w: 0.5, h: 0.5,
+        fontSize: 40, color: COLORS.accent || "3B82F6", fontFace: FONTS.heading,
+      });
+      sl.addText(String(zoneData.quote || ""), {
+        x: x + 0.3, y: y + 0.3, w: w - 0.6, h: h - 0.7,
+        fontSize: 13, fontFace: FONTS.body, color: COLORS.textDark || "222222",
+        italic: true, align: "left", valign: "top", shrinkText: true,
+      });
+      if (zoneData.attribution) {
+        sl.addText("\u2014 " + zoneData.attribution, {
+          x: x + 0.3, y: y + h - 0.4, w: w - 0.6, h: 0.3,
+          fontSize: 10, fontFace: FONTS.body, color: COLORS.textMid || "555555",
+          align: "right",
+        });
+      }
+      break;
+    }
+    default:
+      // Unknown zone type — render as textBlock fallback
+      sl.addText(String(zoneData.heading || zoneData.text || JSON.stringify(zoneData).substring(0, 200)), {
+        x: x + 0.2, y: y + 0.2, w: w - 0.4, h: h - 0.4,
+        fontSize: 11, fontFace: FONTS.body, color: COLORS.textDark || "222222",
+        valign: "top", shrinkText: true,
+      });
+  }
+}
+
+/**
+ * @param {object} data - { title, subtitle?, arrangement, zones: [{ type, data }], sources? }
+ * arrangement: "top-bottom" | "left-right" | "top-split-bottom" | "grid-2x2" | "top-bottom-bottom"
+ * zone types: "kpiRow" | "bulletCard" | "chartBar" | "chartLine" | "dataTable" | "textBlock" | "quoteBlock"
+ */
+function composite(deck, data, ds) {
+  const { COLORS, FONTS } = ds;
+  const sl = deck.addSlide();
+  sl.background = { color: COLORS.bg || "F1F5F9" };
+
+  // Title
+  sl.addText(data.title || "", {
+    x: 0.7, y: 0.2, w: 8.6, h: 0.45,
+    fontSize: 22, fontFace: FONTS.heading, color: COLORS.textDark || "222222",
+    bold: true, align: "left",
+  });
+
+  // Subtitle
+  if (data.subtitle) {
+    sl.addText(data.subtitle, {
+      x: 0.7, y: 0.6, w: 8.6, h: 0.3,
+      fontSize: 11, fontFace: FONTS.body, color: COLORS.textMid || "555555",
+      align: "left",
+    });
+  }
+
+  // Get arrangement rects
+  const arrangement = data.arrangement || "top-bottom";
+  const rects = ARRANGEMENTS[arrangement] || ARRANGEMENTS["top-bottom"];
+  const zones = data.zones || [];
+
+  // Render each zone
+  zones.forEach(function(zone, i) {
+    if (i >= rects.length) return; // skip extra zones beyond arrangement capacity
+    renderZone(deck, sl, zone.type, zone.data || {}, rects[i], ds);
+  });
+
+  // Sources
+  const src = sourceText(data.sources, COLORS, FONTS);
+  if (src.length > 0) {
+    sl.addText(src, { x: 0.5, y: 5.0, w: 9, h: 0.3 });
+  }
+}
+
+// =====================================================
 // MODULE EXPORTS
 // =====================================================
 
@@ -1645,4 +1866,5 @@ module.exports = {
   processFlow,
   quoteSlide,
   mixedDataCard,
+  composite,
 };

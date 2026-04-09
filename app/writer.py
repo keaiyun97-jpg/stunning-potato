@@ -310,6 +310,13 @@ def build_slides_json_prompt(slide_plan: str, research_data: dict, intake: dict)
 18. processFlow: {{ title, subtitle?, steps: [{{ number, title, description }}] (3~5단계), sources? }}
 19. quoteSlide: {{ quote, attribution, stat?: {{ value, label }}, sources? }}
 20. mixedDataCard: {{ title, subtitle?, rows: [{{ name, data, sub }}] (4~6개 행), sources? }}
+21. composite: {{ title, subtitle?, arrangement: "top-bottom"|"left-right"|"top-split-bottom"|"grid-2x2"|"top-bottom-bottom", zones: [{{ type: "kpiRow"|"bulletCard"|"chartBar"|"chartLine"|"dataTable"|"textBlock"|"quoteBlock", data: {{...}} }}], sources? }}
+   - kpiRow data: {{ cards: [{{ value, label }}] }}
+   - bulletCard data: {{ heading, items: [str], color? }}
+   - chartBar/chartLine data: {{ labels: [], datasets: [{{ name, values: [] }}] }}
+   - dataTable data: {{ headers: [str], rows: [[str]] }}
+   - textBlock data: {{ heading, text }}
+   - quoteBlock data: {{ quote, attribution }}
 
 ## 출력 JSON 스키마
 {{
@@ -333,7 +340,8 @@ def build_slides_json_prompt(slide_plan: str, research_data: dict, intake: dict)
     {{ "layout": "titleSlide", "data": {{ "title": "...", "subtitle": "...", "date": "2026.04" }} }},
     {{ "layout": "kpiCards", "data": {{ "title": "...", "subtitle": "부제목", "cards": [{{ "value": "$19.5B", "label": "시장 규모", "description": "설명", "subValue": "CAGR 5.1%" }}] }} }},
     {{ "layout": "statsWithContext", "data": {{ "title": "한국 시장 핵심 지표", "subtitle": "2025년 기준", "cards": [{{ "value": "1,000만+", "label": "시장 인구" }}, {{ "value": "4조원", "label": "시장 규모" }}, {{ "value": "60%", "label": "전년 대비 성장" }}, {{ "value": "400+", "label": "주요 이벤트" }}], "context": {{ "heading": "주요 지표 인사이트", "items": ["전 연령대 170%+ 증가", "아시아 최대 성장 시장", "온라인 거래 38% 증가"] }} }} }},
-    {{ "layout": "brandCards", "data": {{ "title": "주요 브랜드 비교", "brands": [{{ "name": "Brand A", "status": "1위", "points": ["글로벌 점유율 1위", "매출 $14B"] }}, {{ "name": "Brand B", "status": "급성장", "points": ["성장률 60%", "신흥 강자"] }}] }} }}
+    {{ "layout": "brandCards", "data": {{ "title": "주요 브랜드 비교", "brands": [{{ "name": "Brand A", "status": "1위", "points": ["글로벌 점유율 1위", "매출 $14B"] }}, {{ "name": "Brand B", "status": "급성장", "points": ["성장률 60%", "신흥 강자"] }}] }} }},
+    {{ "layout": "composite", "data": {{ "title": "시장 핵심 지표", "subtitle": "2025 기준", "arrangement": "top-split-bottom", "zones": [{{ "type": "kpiRow", "data": {{ "cards": [{{ "value": "$30.5B", "label": "시장 규모" }}, {{ "value": "12.3%", "label": "CAGR" }}, {{ "value": "35%", "label": "아시아 점유율" }}] }} }}, {{ "type": "bulletCard", "data": {{ "heading": "성장 동력", "items": ["디지털 전환 가속화", "모바일 커머스 확대"] }} }}, {{ "type": "chartBar", "data": {{ "labels": ["2022", "2023", "2024"], "datasets": [{{ "name": "매출", "values": [20, 25, 30] }}] }} }}] }} }}
   ]
 }}
 
@@ -347,7 +355,7 @@ def build_slides_json_prompt(slide_plan: str, research_data: dict, intake: dict)
 - 슬라이드 수: 최소 {intake.get('slide_count', '15-20').split('-')[0]}장 이상
 - 구조: titleSlide → tableOfContents → [sectionDivider → 내용 슬라이드 2~3장] × 3~4섹션 → closingSlide
 - 반드시 포함: titleSlide(1), tableOfContents(1), sectionDivider(최소 3), closingSlide(1)
-- **20개 레이아웃 중 최소 12개 이상 사용 — 동일 레이아웃 반복 절대 금지**
+- **21개 레이아웃 중 최소 12개 이상 사용 — 동일 레이아웃 반복 절대 금지**
 - **연속 2개 슬라이드가 같은 레이아웃이면 안 됨. 같은 레이아웃은 최대 2회까지만 사용**
 - **statsWithContext / dualBulletCards / brandCards / chartWithCards 등 신규 레이아웃 적극 활용**
 - **dataTable**: 비교 데이터/순위/통계가 있을 때 사용
@@ -355,6 +363,8 @@ def build_slides_json_prompt(slide_plan: str, research_data: dict, intake: dict)
 - **quoteSlide**: 임팩트 있는 인용/통계 강조 시 사용 (섹션 끝에 1번 정도)
 - **brandCards**: 경쟁사/기업 비교 시 사용
 - **mixedDataCard**: 여러 항목의 데이터를 한 카드에 정리할 때 사용
+- **composite 레이아웃을 적극 활용** — 복합 구성이 필요한 슬라이드(KPI+불릿, 차트+인사이트, 표+카드 등)에는 composite 사용
+- composite의 5가지 arrangement를 다양하게 활용 — 같은 arrangement 연속 사용 금지
 - 모든 kpiCards는 3~4개 카드 포함 (1~2개는 부족)
 - 모든 chartBar/chartLine은 실제 수치 데이터 포함 (더미 데이터 금지)
 - 모든 twoColumn은 좌우 각 3~5개 항목 포함

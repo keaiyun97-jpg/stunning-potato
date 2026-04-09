@@ -105,8 +105,18 @@ async def start_generation(
         "created_at": time.time(),
     }
 
-    # palette 선택 시 theme 대신 palette 사용
-    effective_theme = palette if palette else theme
+    # 목적 → 프리셋 자동 매핑 (PURPOSE_STRUCTURES.preset_hint)
+    from app.presets import PURPOSE_STRUCTURES
+    purpose_info = PURPOSE_STRUCTURES.get(purpose, PURPOSE_STRUCTURES.get("report", {}))
+    auto_preset = purpose_info.get("preset_hint", "")
+
+    # 우선순위: palette > theme(수동) > purpose 자동매핑
+    if palette:
+        effective_theme = palette
+    elif theme and theme != "auto":
+        effective_theme = theme
+    else:
+        effective_theme = auto_preset
 
     intake = {
         "topic": topic,
@@ -365,29 +375,38 @@ async def visual_qa(pptx_path: str, project_dir: str, api_key: str) -> dict:
 
     # Convert PPTX to PDF
     try:
-        subprocess.run(
+        print(f"[visual_qa] Converting PPTX to PDF: {pptx_path}")
+        r = subprocess.run(
             ["python3", f"{SCRIPTS_DIR}/office/soffice.py",
              "--headless", "--convert-to", "pdf", "--outdir", project_dir, pptx_path],
             capture_output=True, text=True, timeout=60,
         )
+        print(f"[visual_qa] soffice exit={r.returncode} stdout={r.stdout[:200]} stderr={r.stderr[:200]}")
         actual_pdf = pptx_path.replace(".pptx", ".pdf")
         if not os.path.exists(actual_pdf):
+            print(f"[visual_qa] PDF not found at {actual_pdf}")
             return {"passed": True, "note": "PDF 변환 실패 — Visual QA 스킵", "scores": []}
+        print(f"[visual_qa] PDF created: {actual_pdf}")
     except Exception as e:
+        print(f"[visual_qa] soffice exception: {e}")
         return {"passed": True, "note": f"soffice 실행 실패 — Visual QA 스킵: {e}", "scores": []}
 
     # Convert PDF to PNGs using pdftoppm
     try:
-        subprocess.run(
+        print(f"[visual_qa] Converting PDF to JPEGs")
+        r = subprocess.run(
             ["pdftoppm", "-jpeg", "-r", "150", actual_pdf, os.path.join(slides_dir, "slide")],
             capture_output=True, text=True, timeout=60,
         )
+        print(f"[visual_qa] pdftoppm exit={r.returncode} stderr={r.stderr[:200]}")
     except Exception as e:
+        print(f"[visual_qa] pdftoppm exception: {e}")
         return {"passed": True, "note": f"pdftoppm 실행 실패 — Visual QA 스킵: {e}", "scores": []}
 
     # Collect slide images
     import glob
     slide_images = sorted(glob.glob(os.path.join(slides_dir, "slide-*.jpg")))
+    print(f"[visual_qa] Found {len(slide_images)} slide images")
     if not slide_images:
         return {"passed": True, "note": "슬라이드 이미지 없음 — Visual QA 스킵", "scores": []}
 
