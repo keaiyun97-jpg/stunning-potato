@@ -1099,17 +1099,22 @@ function statsWithContext(deck, data, ds) {
     bold: true,
   });
 
+  // Render context items as a single multi-run text block to avoid overflow
   const ctxItems = (data.context && data.context.items) ? data.context.items : [];
-  ctxItems.forEach(function (item, i) {
-    sl.addText([
-      { text: "\u2022  ", options: { color: COLORS.accent || "3B82F6", bold: true } },
-      { text: String(item), options: {} },
-    ], {
-      x: 0.7, y: 3.4 + i * 0.3, w: 8.5, h: 0.28,
-      fontSize: 11, fontFace: FONTS.body, color: COLORS.textDark || "222222",
-      align: "left", valign: "middle",
+  const ctxRuns = [];
+  ctxItems.slice(0, 6).forEach(function (item, i) {
+    ctxRuns.push({ text: "\u2022  ", options: { color: COLORS.accent || "3B82F6", bold: true, fontSize: 11, fontFace: FONTS.body } });
+    ctxRuns.push({
+      text: String(item),
+      options: { fontSize: 11, fontFace: FONTS.body, color: COLORS.textDark || "222222", breakLine: i < Math.min(ctxItems.length, 6) - 1 },
     });
   });
+  if (ctxRuns.length > 0) {
+    sl.addText(ctxRuns, {
+      x: 0.7, y: 3.4, w: 8.7, h: 1.55,
+      align: "left", valign: "top", lineSpacing: 18, shrinkText: true,
+    });
+  }
 
   const src = sourceText(data.sources, COLORS, FONTS);
   if (src.length > 0) {
@@ -1173,16 +1178,20 @@ function dualBulletCards(deck, data, ds) {
     });
 
     var items = (side && side.items) ? side.items : [];
-    items.forEach(function (item, i) {
-      sl.addText([
-        { text: "\u2022  ", options: { color: accentColor, bold: true } },
-        { text: String(item), options: {} },
-      ], {
-        x: cardX + 0.25, y: 1.85 + i * 0.42, w: 4.0, h: 0.38,
-        fontSize: 11, fontFace: FONTS.body, color: COLORS.textDark || "222222",
-        align: "left", valign: "top", lineSpacing: 13, shrinkText: true,
+    var itemRuns = [];
+    items.slice(0, 6).forEach(function (item, i) {
+      itemRuns.push({ text: "\u2022  ", options: { color: accentColor, bold: true, fontSize: 11, fontFace: FONTS.body } });
+      itemRuns.push({
+        text: String(item),
+        options: { fontSize: 11, fontFace: FONTS.body, color: COLORS.textDark || "222222", breakLine: i < Math.min(items.length, 6) - 1 },
       });
     });
+    if (itemRuns.length > 0) {
+      sl.addText(itemRuns, {
+        x: cardX + 0.25, y: 1.85, w: 4.0, h: 2.85,
+        align: "left", valign: "top", lineSpacing: 20, shrinkText: true,
+      });
+    }
   });
 
   const src = sourceText(data.sources, COLORS, FONTS);
@@ -1256,16 +1265,20 @@ function brandCards(deck, data, ds) {
     });
 
     var points = brand.points || [];
-    points.forEach(function (p, j) {
-      sl.addText([
-        { text: "\u2022  ", options: { color: statusColor, bold: true, fontSize: 10 } },
-        { text: String(p), options: { fontSize: 10 } },
-      ], {
-        x: col.x + 0.12, y: 2.4 + j * 0.58, w: col.w - 0.24, h: 0.52,
-        fontFace: FONTS.body, color: COLORS.textDark || "222222",
-        align: "left", valign: "top", lineSpacing: 13,
+    var pointRuns = [];
+    points.slice(0, 4).forEach(function (p, j) {
+      pointRuns.push({ text: "\u2022  ", options: { color: statusColor, bold: true, fontSize: 10, fontFace: FONTS.body } });
+      pointRuns.push({
+        text: String(p),
+        options: { fontSize: 10, fontFace: FONTS.body, color: COLORS.textDark || "222222", breakLine: j < Math.min(points.length, 4) - 1 },
       });
     });
+    if (pointRuns.length > 0) {
+      sl.addText(pointRuns, {
+        x: col.x + 0.12, y: 2.4, w: col.w - 0.24, h: 2.3,
+        align: "left", valign: "top", lineSpacing: 16, shrinkText: true,
+      });
+    }
   });
 
   const src = sourceText(data.sources, COLORS, FONTS);

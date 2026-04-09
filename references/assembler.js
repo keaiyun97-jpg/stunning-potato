@@ -132,6 +132,88 @@ function sanitizeDesignSystem(ds) {
   return ds;
 }
 
+// =====================================================
+// LAYOUT DIVERSITY + DENSITY AUDIT
+// =====================================================
+
+/**
+ * Report layout diversity issues so LLM output quality is visible in logs.
+ * Does not mutate slides — only warns.
+ */
+function auditSlides(slides) {
+  const counts = {};
+  const issues = [];
+  let prevLayout = null;
+  let repeatRun = 1;
+  let maxRepeat = 1;
+  let worstLayout = null;
+
+  slides.forEach(function (slide, i) {
+    const layout = slide.layout;
+    counts[layout] = (counts[layout] || 0) + 1;
+
+    // Track consecutive repeats
+    if (layout === prevLayout) {
+      repeatRun += 1;
+      if (repeatRun > maxRepeat) {
+        maxRepeat = repeatRun;
+        worstLayout = layout;
+      }
+      if (repeatRun >= 2) {
+        issues.push("Slide " + (i + 1) + ": '" + layout + "' repeats " + repeatRun + "x in a row");
+      }
+    } else {
+      repeatRun = 1;
+    }
+    prevLayout = layout;
+
+    // Content density checks per layout type
+    const d = slide.data || {};
+    if (layout === "kpiCards" && (!d.cards || d.cards.length < 3)) {
+      issues.push("Slide " + (i + 1) + " kpiCards: only " + (d.cards ? d.cards.length : 0) + " cards (min 3)");
+    }
+    if (layout === "twoColumn") {
+      const leftCount = (d.left && d.left.items) ? d.left.items.length : 0;
+      const rightCount = (d.right && d.right.items) ? d.right.items.length : 0;
+      if (leftCount < 3 || rightCount < 3) {
+        issues.push("Slide " + (i + 1) + " twoColumn: sparse (" + leftCount + "/" + rightCount + " items, min 3)");
+      }
+    }
+    if (layout === "iconGrid" && (!d.items || d.items.length < 4)) {
+      issues.push("Slide " + (i + 1) + " iconGrid: only " + (d.items ? d.items.length : 0) + " items (min 4)");
+    }
+    if (layout === "dataTable" && (!d.rows || d.rows.length < 3)) {
+      issues.push("Slide " + (i + 1) + " dataTable: only " + (d.rows ? d.rows.length : 0) + " rows (min 3)");
+    }
+    if (layout === "comparison") {
+      const leftCount = (d.left && d.left.items) ? d.left.items.length : 0;
+      const rightCount = (d.right && d.right.items) ? d.right.items.length : 0;
+      if (leftCount < 3 || rightCount < 3) {
+        issues.push("Slide " + (i + 1) + " comparison: sparse (" + leftCount + "/" + rightCount + " items, min 3)");
+      }
+    }
+  });
+
+  // Layout usage diversity
+  const uniqueLayouts = Object.keys(counts).length;
+  const totalSlides = slides.length;
+  const diversityRatio = uniqueLayouts / totalSlides;
+
+  console.log("[audit] Total slides: " + totalSlides + ", unique layouts: " + uniqueLayouts + " (" + Math.round(diversityRatio * 100) + "% diverse)");
+  console.log("[audit] Layout counts:", JSON.stringify(counts));
+
+  if (diversityRatio < 0.4) {
+    console.warn("[audit] LOW diversity: only " + uniqueLayouts + " layouts for " + totalSlides + " slides");
+  }
+  if (maxRepeat >= 3) {
+    console.warn("[audit] WORST repeat: '" + worstLayout + "' used " + maxRepeat + "x in a row");
+  }
+  if (issues.length > 0) {
+    console.warn("[audit] " + issues.length + " quality issues:");
+    issues.slice(0, 10).forEach(function (msg) { console.warn("  - " + msg); });
+  }
+}
+
 async function main() {
   const jsonPath = process.argv[2];
   if (!jsonPath) {
@@ -142,6 +224,7 @@ async function main() {
   const spec = JSON.parse(fs.readFileSync(jsonPath, "utf-8"));
   const ds = sanitizeDesignSystem(spec.designSystem);
   const slides = spec.slides;
+  auditSlides(slides);
 
   const deck = new pptxgen();
   deck.layout = "LAYOUT_16x9";

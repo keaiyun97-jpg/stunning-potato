@@ -1,0 +1,93 @@
+{
+  "designSystem": {
+    "COLORS": {
+      "primary": "1E293B",
+      "accent": "3B82F6",
+      "white": "FFFFFF",
+      "bg": "F8FAFC",
+      "textDark": "222222",
+      "textMid": "555555"
+    },
+    "FONTS": { "heading": "Pretendard", "body": "Pretendard" }
+  },
+  "slides": [
+    {
+      "layout": "titleSlide",
+      "data": { "title": "테스트 덱", "subtitle": "감사 로그 검증", "date": "2026.04" }
+    },
+    {
+      "layout": "kpiCards",
+      "data": {
+        "title": "시장 지표",
+        "cards": [
+          { "value": "$100B", "label": "시장 규모" },
+          { "value": "15%", "label": "성장률" }
+        ]
+      }
+    },
+    {
+      "layout": "kpiCards",
+      "data": {
+        "title": "또 다른 지표",
+        "cards": [
+          { "value": "$50B", "label": "세그먼트" }
+        ]
+      }
+    },
+    {
+      "layout": "kpiCards",
+      "data": {
+        "title": "세 번째 반복",
+        "cards": [
+          { "value": "$25B", "label": "니치" },
+          { "value": "8%", "label": "CAGR" },
+          { "value": "300M", "label": "사용자" }
+        ]
+      }
+    },
+    {
+      "layout": "twoColumn",
+      "data": {
+        "title": "비교",
+        "left": { "heading": "장점", "items": ["A", "B"] },
+        "right": { "heading": "단점", "items": ["C"] }
+      }
+    },
+    {
+      "layout": "iconGrid",
+      "data": {
+        "title": "기능들",
+        "items": [
+          { "heading": "기능 1", "description": "설명" },
+          { "heading": "기능 2", "description": "설명" }
+        ]
+      }
+    },
+    {
+      "layout": "statsWithContext",
+      "data": {
+        "title": "지표와 맥락",
+        "cards": [
+          { "value": "95%", "label": "만족도" },
+          { "value": "$2M", "label": "매출" },
+          { "value": "10K", "label": "고객" }
+        ],
+        "context": {
+          "heading": "주요 인사이트",
+          "items": [
+            "첫 번째 인사이트 항목",
+            "두 번째 인사이트 항목",
+            "세 번째 인사이트 항목",
+            "네 번째 인사이트 항목",
+            "다섯 번째 인사이트 항목",
+            "여섯 번째 인사이트 항목"
+          ]
+        }
+      }
+    },
+    {
+      "layout": "closingSlide",
+      "data": { "title": "감사합니다", "cta": "연락처" }
+    }
+  ]
+}
