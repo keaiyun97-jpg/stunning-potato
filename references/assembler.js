@@ -137,18 +137,26 @@ function sanitizeDesignSystem(ds) {
 // =====================================================
 
 /**
- * Report layout diversity issues so LLM output quality is visible in logs.
- * Does not mutate slides — only warns.
+ * Report layout diversity + content density issues.
+ * Returns a structured result so caller can persist/feed it back to LLM.
  */
 function auditSlides(slides) {
   const counts = {};
   const issues = [];
+  const perSlideIssues = {}; // slide_num → [issue strings]
   let prevLayout = null;
   let repeatRun = 1;
   let maxRepeat = 1;
   let worstLayout = null;
 
+  function addIssue(slideNum, msg) {
+    issues.push("Slide " + slideNum + ": " + msg);
+    if (!perSlideIssues[slideNum]) perSlideIssues[slideNum] = [];
+    perSlideIssues[slideNum].push(msg);
+  }
+
   slides.forEach(function (slide, i) {
+    const slideNum = i + 1;
     const layout = slide.layout;
     counts[layout] = (counts[layout] || 0) + 1;
 
@@ -160,7 +168,7 @@ function auditSlides(slides) {
         worstLayout = layout;
       }
       if (repeatRun >= 2) {
-        issues.push("Slide " + (i + 1) + ": '" + layout + "' repeats " + repeatRun + "x in a row");
+        addIssue(slideNum, "layout '" + layout + "' repeats " + repeatRun + "x in a row — change to different layout");
       }
     } else {
       repeatRun = 1;
@@ -170,26 +178,42 @@ function auditSlides(slides) {
     // Content density checks per layout type
     const d = slide.data || {};
     if (layout === "kpiCards" && (!d.cards || d.cards.length < 3)) {
-      issues.push("Slide " + (i + 1) + " kpiCards: only " + (d.cards ? d.cards.length : 0) + " cards (min 3)");
+      addIssue(slideNum, "kpiCards has only " + (d.cards ? d.cards.length : 0) + " cards (min 3 required) — add more KPI cards");
     }
     if (layout === "twoColumn") {
       const leftCount = (d.left && d.left.items) ? d.left.items.length : 0;
       const rightCount = (d.right && d.right.items) ? d.right.items.length : 0;
       if (leftCount < 3 || rightCount < 3) {
-        issues.push("Slide " + (i + 1) + " twoColumn: sparse (" + leftCount + "/" + rightCount + " items, min 3)");
+        addIssue(slideNum, "twoColumn sparse (" + leftCount + "/" + rightCount + " items, min 3 each) — add more bullet points");
       }
     }
     if (layout === "iconGrid" && (!d.items || d.items.length < 4)) {
-      issues.push("Slide " + (i + 1) + " iconGrid: only " + (d.items ? d.items.length : 0) + " items (min 4)");
+      addIssue(slideNum, "iconGrid has only " + (d.items ? d.items.length : 0) + " items (min 4 required) — add more items");
     }
     if (layout === "dataTable" && (!d.rows || d.rows.length < 3)) {
-      issues.push("Slide " + (i + 1) + " dataTable: only " + (d.rows ? d.rows.length : 0) + " rows (min 3)");
+      addIssue(slideNum, "dataTable has only " + (d.rows ? d.rows.length : 0) + " rows (min 3 required) — add more rows");
     }
     if (layout === "comparison") {
       const leftCount = (d.left && d.left.items) ? d.left.items.length : 0;
       const rightCount = (d.right && d.right.items) ? d.right.items.length : 0;
       if (leftCount < 3 || rightCount < 3) {
-        issues.push("Slide " + (i + 1) + " comparison: sparse (" + leftCount + "/" + rightCount + " items, min 3)");
+        addIssue(slideNum, "comparison sparse (" + leftCount + "/" + rightCount + " items, min 3 each) — add more points");
+      }
+    }
+    if (layout === "chartBar" || layout === "chartLine") {
+      const datasets = (d.chart && d.chart.datasets) || [];
+      const labels = (d.chart && d.chart.labels) || [];
+      if (labels.length < 3 || datasets.length === 0) {
+        addIssue(slideNum, layout + " has insufficient data (" + labels.length + " labels, " + datasets.length + " datasets) — need at least 3 data points");
+      }
+      if (!d.insight) {
+        addIssue(slideNum, layout + " missing 'insight' field — add chart interpretation");
+      }
+    }
+    // Subtitle required on content slides
+    if (["kpiCards","twoColumn","chartBar","chartLine","iconGrid","comparison","dataTable","statsWithContext","dualBulletCards","brandCards","chartWithCards","processFlow","mixedDataCard"].indexOf(layout) >= 0) {
+      if (!d.subtitle) {
+        addIssue(slideNum, layout + " missing subtitle — add descriptive subtitle");
       }
     }
   });
@@ -202,7 +226,8 @@ function auditSlides(slides) {
   console.log("[audit] Total slides: " + totalSlides + ", unique layouts: " + uniqueLayouts + " (" + Math.round(diversityRatio * 100) + "% diverse)");
   console.log("[audit] Layout counts:", JSON.stringify(counts));
 
-  if (diversityRatio < 0.4) {
+  const diversityWarning = diversityRatio < 0.4;
+  if (diversityWarning) {
     console.warn("[audit] LOW diversity: only " + uniqueLayouts + " layouts for " + totalSlides + " slides");
   }
   if (maxRepeat >= 3) {
@@ -212,6 +237,19 @@ function auditSlides(slides) {
     console.warn("[audit] " + issues.length + " quality issues:");
     issues.slice(0, 10).forEach(function (msg) { console.warn("  - " + msg); });
   }
+
+  return {
+    totalSlides: totalSlides,
+    uniqueLayouts: uniqueLayouts,
+    diversityRatio: diversityRatio,
+    diversityWarning: diversityWarning,
+    maxRepeat: maxRepeat,
+    worstRepeatLayout: worstLayout,
+    layoutCounts: counts,
+    issues: issues,
+    perSlideIssues: perSlideIssues,
+    passed: issues.length === 0 && !diversityWarning && maxRepeat < 3,
+  };
 }
 
 async function main() {
@@ -224,7 +262,15 @@ async function main() {
   const spec = JSON.parse(fs.readFileSync(jsonPath, "utf-8"));
   const ds = sanitizeDesignSystem(spec.designSystem);
   const slides = spec.slides;
-  auditSlides(slides);
+  const auditResult = auditSlides(slides);
+
+  // Persist audit result next to the output so main.py can load it
+  const auditPath = path.join(path.dirname(path.resolve(jsonPath)), "audit.json");
+  try {
+    fs.writeFileSync(auditPath, JSON.stringify(auditResult, null, 2));
+  } catch (e) {
+    console.warn("[audit] Could not write audit.json: " + e.message);
+  }
 
   const deck = new pptxgen();
   deck.layout = "LAYOUT_16x9";

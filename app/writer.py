@@ -459,3 +459,92 @@ async def fix_slides_json(slides_json: dict, error: str, api_key: str) -> dict:
 수정된 전체 JSON만 출력하라. 설명 없이."""
     raw = await call_openrouter(prompt, system=SYSTEM_PROMPT_CODEGEN, api_key=api_key, max_tokens=8000)
     return extract_json(raw)
+
+
+async def revise_slides_with_feedback(
+    slides_json: dict,
+    audit_feedback: dict,
+    visual_feedback: dict,
+    api_key: str,
+) -> dict:
+    """Revise slides JSON using combined audit + visual QA feedback.
+
+    Merges structural issues (layout repetition, missing fields, sparse content)
+    from the assembler audit with rendering issues (contrast, overflow, polish)
+    from Claude Vision. Returns a revised slides JSON that the assembler will
+    re-render in the next iteration of the fix loop.
+    """
+    # Build per-slide feedback string
+    combined_per_slide = {}
+    for num, msgs in (audit_feedback.get("perSlideIssues") or {}).items():
+        combined_per_slide.setdefault(str(num), []).extend([f"[구조] {m}" for m in msgs])
+    for num, issues in (visual_feedback.get("per_slide_issues") or {}).items():
+        for issue in issues:
+            if isinstance(issue, dict):
+                t = issue.get("type", "")
+                where = issue.get("where", "")
+                fix = issue.get("fix", "")
+                combined_per_slide.setdefault(str(num), []).append(f"[시각:{t}] {where} → {fix}")
+            else:
+                combined_per_slide.setdefault(str(num), []).append(f"[시각] {issue}")
+
+    feedback_lines = []
+    for num in sorted(combined_per_slide.keys(), key=lambda x: int(x) if str(x).isdigit() else 999):
+        feedback_lines.append(f"\n### Slide {num}")
+        for msg in combined_per_slide[num]:
+            feedback_lines.append(f"- {msg}")
+
+    feedback_block = "\n".join(feedback_lines) if feedback_lines else "(per-slide 이슈 없음)"
+
+    # Overall hints
+    overall_lines = []
+    if audit_feedback.get("maxRepeat", 0) >= 3:
+        overall_lines.append(
+            f"- 레이아웃 '{audit_feedback.get('worstRepeatLayout')}'이(가) {audit_feedback.get('maxRepeat')}회 연속 반복됨 — 다른 레이아웃으로 교체"
+        )
+    if audit_feedback.get("diversityRatio", 1) < 0.5:
+        overall_lines.append(
+            f"- 전체 다양성 부족 ({int(audit_feedback.get('diversityRatio', 0) * 100)}%) — 21개 레이아웃 중 더 많이 활용"
+        )
+    if visual_feedback.get("overall_score") is not None:
+        overall_lines.append(
+            f"- 전체 시각 품질 점수: {visual_feedback['overall_score']}/10 (목표 {visual_feedback.get('threshold', 7)}+)"
+        )
+    for v in (visual_feedback.get("verdicts") or [])[:3]:
+        overall_lines.append(f"- Vision 총평: {v}")
+
+    overall_block = "\n".join(overall_lines) if overall_lines else "(특이사항 없음)"
+
+    prompt = f"""이전에 생성한 슬라이드 JSON이 품질 검수에서 문제가 발견되었다.
+아래 피드백을 **모두** 반영하여 전체 slides JSON을 수정하라.
+
+## 전체 피드백
+{overall_block}
+
+## 슬라이드별 피드백
+{feedback_block}
+
+## 수정 규칙 (엄수)
+1. 피드백이 있는 슬라이드는 **반드시** 수정하라. 문제가 없다고 판단되는 슬라이드는 그대로 유지해도 된다.
+2. 레이아웃 반복이 지적되면 다른 레이아웃으로 교체하라 (21개 레이아웃 중 선택).
+3. 콘텐츠가 부족하면 리서치 데이터의 수치/사실을 더 채워라. 더미 텍스트 금지.
+4. 색상 대비 문제가 지적되면 designSystem.COLORS를 조정하라 (primary는 어둡게, accent는 흰 배경 위에서 보이게).
+5. subtitle이 누락된 슬라이드는 subtitle을 추가하라.
+6. 슬라이드 수는 최소 원본과 동일하게 유지하라.
+7. 모든 텍스트는 string이어야 한다. 객체/배열을 문자열로 변환 금지.
+8. hex 색상에 # 금지.
+
+## 이전 슬라이드 JSON (이것을 수정)
+{json.dumps(slides_json, ensure_ascii=False, indent=2)[:12000]}
+
+## 출력
+수정된 **전체** slides JSON만 출력하라. 설명/주석/마크다운 금지. JSON만."""
+
+    raw = await call_openrouter(
+        prompt,
+        model="anthropic/claude-opus-4.6",
+        system=SYSTEM_PROMPT_JSON,
+        api_key=api_key,
+        max_tokens=16000,
+    )
+    return extract_json(raw)

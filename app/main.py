@@ -252,7 +252,7 @@ def _save_json(project_dir, filename, data):
 
 
 async def run_assembler(project_dir, slides_json):
-    """Run assembler.js with slides.json to generate PPTX"""
+    """Run assembler.js with slides.json to generate PPTX + audit.json"""
     json_path = os.path.join(project_dir, "slides.json")
     with open(json_path, "w", encoding="utf-8") as f:
         json.dump(slides_json, f, ensure_ascii=False, indent=2)
@@ -282,7 +282,17 @@ async def run_assembler(project_dir, slides_json):
         else:
             return {"success": False, "error": "PPTX file not generated. assembler output: " + result.stdout[:500]}
 
-    return {"success": True, "path": pptx_path}
+    # Load audit result produced by assembler.js
+    audit = {}
+    audit_path = os.path.join(project_dir, "audit.json")
+    if os.path.exists(audit_path):
+        try:
+            with open(audit_path, "r", encoding="utf-8") as f:
+                audit = json.load(f)
+        except Exception as e:
+            print(f"[assembler] audit.json load error: {e}")
+
+    return {"success": True, "path": pptx_path, "audit": audit, "stdout": result.stdout[:1000]}
 
 
 async def repair_pptx(project_dir):
@@ -365,15 +375,92 @@ async def content_qa(pptx_path, intake):
     return {"passed": len(issues) == 0, "issues": issues}
 
 
-async def visual_qa(pptx_path: str, project_dir: str, api_key: str) -> dict:
-    """Visual QA: convert PPTX to images, evaluate each slide with Claude Vision."""
-    import base64
+VISUAL_QA_PROMPT = """당신은 프레젠테이션 슬라이드 품질 검토 전문가입니다.
+제공된 {n}장의 슬라이드 이미지를 꼼꼼히 분석하세요.
+각 슬라이드마다 발견한 구체적 문제점을 기록하고, LLM이 JSON을 수정해서 고칠 수 있는 형태로 돌려주세요.
 
-    # Step 1: PPTX → PDF → PNGs
+## 평가 차원 (각 0~10점)
+1. **readability** — 텍스트 가독성. 배경/글씨 색상 대비, 크기, 잘림/오버플로 여부. 글씨가 안 보이거나 잘리면 3점 이하.
+2. **layout** — 요소 배치, 여백, 정렬. 요소가 겹치거나 경계 밖으로 나가면 3점 이하.
+3. **density** — 슬라이드 정보량. 빈 공간이 많거나 카드 1~2개만 있으면 5점 이하. Perplexity/Skywork 급은 8점 이상.
+4. **polish** — 전문가 수준의 디자인 완성도. 타이포 위계, 색상 조화, 디테일.
+
+## 반드시 감지해야 할 문제 유형
+- **color_contrast**: 배경과 텍스트 색상이 비슷해서 잘 안 보임
+- **text_overflow**: 텍스트가 박스 밖으로 나가거나 잘림
+- **element_overlap**: 두 요소가 겹침
+- **empty_space**: 슬라이드 절반 이상이 빈 공간
+- **data_sparse**: 카드/항목이 너무 적음 (KPI 1~2개, 불릿 1~2줄)
+- **layout_broken**: 레이아웃 자체가 깨짐 (카드 정렬 어긋남, 가운데 정렬 실패 등)
+- **low_variety**: 연속된 슬라이드가 동일한 레이아웃 반복
+- **placeholder_text**: "TBD", "내용", "예시" 같은 더미 텍스트 잔존
+
+## 출력 형식 (JSON만)
+{{
+  "slides": [
+    {{
+      "slide_num": 1,
+      "readability": 8,
+      "layout": 9,
+      "density": 7,
+      "polish": 8,
+      "issues": [
+        {{"type": "color_contrast", "where": "타이틀", "fix": "primary 색상을 더 어둡게 (예: 1E293B)"}},
+        {{"type": "data_sparse", "where": "KPI 카드", "fix": "카드 3~4개로 늘리고 각 카드에 value/label/description/subValue 채우기"}}
+      ]
+    }},
+    ...
+  ],
+  "overall_verdict": "한 문장 요약"
+}}
+
+issues 배열은 문제가 있을 때만 작성. 완벽한 슬라이드는 issues=[]. JSON만 출력."""
+
+
+async def _vision_eval_batch(images_b64: list, start_num: int, api_key: str) -> dict:
+    """Evaluate a batch of slide images via Claude Vision."""
+    import httpx
+    prompt = VISUAL_QA_PROMPT.format(n=len(images_b64))
+    content = [{"type": "text", "text": prompt + f"\n\n슬라이드 번호는 {start_num}부터 시작합니다."}]
+    for b64 in images_b64:
+        content.append({
+            "type": "image_url",
+            "image_url": {"url": f"data:image/jpeg;base64,{b64}"},
+        })
+
+    key = api_key or os.environ.get("OPENROUTER_API_KEY", "")
+    async with httpx.AsyncClient(timeout=180) as client:
+        resp = await client.post(
+            "https://openrouter.ai/api/v1/chat/completions",
+            headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+            json={
+                "model": "anthropic/claude-sonnet-4",
+                "messages": [{"role": "user", "content": content}],
+                "max_tokens": 4000,
+            },
+        )
+        resp.raise_for_status()
+        text = resp.json()["choices"][0]["message"]["content"].strip()
+        if text.startswith("```"):
+            text = text.split("```")[1]
+            if text.startswith("json"):
+                text = text[4:]
+        return json.loads(text)
+
+
+async def visual_qa(pptx_path: str, project_dir: str, api_key: str) -> dict:
+    """Visual QA: PPTX → PDF → JPEGs → Claude Vision eval (ALL slides, batched).
+
+    Returns a structured result with per-slide actionable feedback that can be
+    fed back to fix_slides_json() for regeneration.
+    """
+    import base64
+    import glob
+
     slides_dir = os.path.join(project_dir, "qa_slides")
     os.makedirs(slides_dir, exist_ok=True)
 
-    # Convert PPTX to PDF
+    # Step 1: PPTX → PDF
     try:
         print(f"[visual_qa] Converting PPTX to PDF: {pptx_path}")
         r = subprocess.run(
@@ -381,127 +468,101 @@ async def visual_qa(pptx_path: str, project_dir: str, api_key: str) -> dict:
              "--headless", "--convert-to", "pdf", "--outdir", project_dir, pptx_path],
             capture_output=True, text=True, timeout=60,
         )
-        print(f"[visual_qa] soffice exit={r.returncode} stdout={r.stdout[:200]} stderr={r.stderr[:200]}")
+        print(f"[visual_qa] soffice exit={r.returncode} stderr={r.stderr[:200]}")
         actual_pdf = pptx_path.replace(".pptx", ".pdf")
         if not os.path.exists(actual_pdf):
             print(f"[visual_qa] PDF not found at {actual_pdf}")
-            return {"passed": True, "note": "PDF 변환 실패 — Visual QA 스킵", "scores": []}
-        print(f"[visual_qa] PDF created: {actual_pdf}")
+            return {"passed": True, "skipped": True, "reason": "PDF 변환 실패"}
     except Exception as e:
         print(f"[visual_qa] soffice exception: {e}")
-        return {"passed": True, "note": f"soffice 실행 실패 — Visual QA 스킵: {e}", "scores": []}
+        return {"passed": True, "skipped": True, "reason": f"soffice 실패: {e}"}
 
-    # Convert PDF to PNGs using pdftoppm
+    # Step 2: PDF → JPEGs
     try:
-        print(f"[visual_qa] Converting PDF to JPEGs")
         r = subprocess.run(
-            ["pdftoppm", "-jpeg", "-r", "150", actual_pdf, os.path.join(slides_dir, "slide")],
-            capture_output=True, text=True, timeout=60,
+            ["pdftoppm", "-jpeg", "-r", "120", actual_pdf, os.path.join(slides_dir, "slide")],
+            capture_output=True, text=True, timeout=120,
         )
-        print(f"[visual_qa] pdftoppm exit={r.returncode} stderr={r.stderr[:200]}")
+        print(f"[visual_qa] pdftoppm exit={r.returncode}")
     except Exception as e:
         print(f"[visual_qa] pdftoppm exception: {e}")
-        return {"passed": True, "note": f"pdftoppm 실행 실패 — Visual QA 스킵: {e}", "scores": []}
+        return {"passed": True, "skipped": True, "reason": f"pdftoppm 실패: {e}"}
 
-    # Collect slide images
-    import glob
     slide_images = sorted(glob.glob(os.path.join(slides_dir, "slide-*.jpg")))
     print(f"[visual_qa] Found {len(slide_images)} slide images")
     if not slide_images:
-        return {"passed": True, "note": "슬라이드 이미지 없음 — Visual QA 스킵", "scores": []}
+        return {"passed": True, "skipped": True, "reason": "슬라이드 이미지 없음"}
 
-    # Step 2: Send to Claude Vision for evaluation (batch — max 10 slides sampled)
-    if len(slide_images) > 10:
-        indices = [0] + list(range(1, len(slide_images)-1, max(1, (len(slide_images)-2)//8))) + [len(slide_images)-1]
-        indices = sorted(set(indices))[:10]
-        sampled = [slide_images[i] for i in indices]
-    else:
-        sampled = slide_images
-
-    # Build vision content
-    content = [
-        {
-            "type": "text",
-            "text": (
-                f"다음은 프레젠테이션의 슬라이드 이미지 {len(sampled)}장입니다.\n"
-                "각 슬라이드를 평가하고 JSON으로 결과를 출력하세요.\n\n"
-                "평가 기준:\n"
-                "1. visual_balance (0-10): 레이아웃 균형, 여백 적절성\n"
-                "2. text_readability (0-10): 텍스트 가독성, 잘림/겹침 없음\n"
-                "3. data_density (0-10): 데이터/수치 충분한지\n"
-                "4. professionalism (0-10): 전문가 수준인지\n"
-                "5. issues: 발견된 문제점 배열 (한국어)\n\n"
-                "출력 형식:\n"
-                '{"slides": [{"slide_num": 1, "visual_balance": 8, "text_readability": 9, "data_density": 7, "professionalism": 8, "issues": []}, ...]}\n\n'
-                "JSON만 출력하세요."
-            ),
-        }
-    ]
-
-    for img_path in sampled:
+    # Step 3: Load ALL images as base64
+    all_b64 = []
+    for p in slide_images:
         try:
-            with open(img_path, "rb") as f:
-                b64 = base64.b64encode(f.read()).decode("utf-8")
-            content.append({
-                "type": "image_url",
-                "image_url": {"url": f"data:image/jpeg;base64,{b64}"},
-            })
-        except Exception:
+            with open(p, "rb") as f:
+                all_b64.append(base64.b64encode(f.read()).decode("utf-8"))
+        except Exception as e:
+            print(f"[visual_qa] image load error {p}: {e}")
+            all_b64.append(None)
+    valid_b64 = [b for b in all_b64 if b]
+    if not valid_b64:
+        return {"passed": True, "skipped": True, "reason": "이미지 로드 실패"}
+
+    # Step 4: Batch eval — 5 slides per request (keeps context window manageable)
+    BATCH_SIZE = 5
+    all_slide_scores = []
+    overall_verdicts = []
+
+    for batch_start in range(0, len(all_b64), BATCH_SIZE):
+        batch = all_b64[batch_start:batch_start + BATCH_SIZE]
+        batch = [b for b in batch if b]
+        if not batch:
+            continue
+        try:
+            print(f"[visual_qa] Evaluating batch {batch_start + 1}-{batch_start + len(batch)}")
+            result = await _vision_eval_batch(batch, batch_start + 1, api_key)
+            all_slide_scores.extend(result.get("slides", []))
+            if result.get("overall_verdict"):
+                overall_verdicts.append(result["overall_verdict"])
+        except Exception as e:
+            print(f"[visual_qa] Batch eval error: {e}")
             continue
 
-    if len(content) <= 1:
-        return {"passed": True, "note": "이미지 로드 실패", "scores": []}
+    if not all_slide_scores:
+        return {"passed": True, "skipped": True, "reason": "Vision API 평가 실패"}
 
-    # Call Claude Vision via OpenRouter
-    try:
-        import httpx
-        key = api_key or os.environ.get("OPENROUTER_API_KEY", "")
-        async with httpx.AsyncClient(timeout=120) as client:
-            resp = await client.post(
-                "https://openrouter.ai/api/v1/chat/completions",
-                headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
-                json={
-                    "model": "anthropic/claude-sonnet-4",
-                    "messages": [{"role": "user", "content": content}],
-                    "max_tokens": 4000,
-                },
-            )
-            resp.raise_for_status()
-            text = resp.json()["choices"][0]["message"]["content"].strip()
+    # Step 5: Aggregate scores and issues
+    dims = ["readability", "layout", "density", "polish"]
+    per_slide_avg = []
+    flat_issues = []
+    per_slide_issues = {}
 
-            # Parse JSON
-            if text.startswith("```"):
-                text = text.split("```")[1]
-                if text.startswith("json"):
-                    text = text[4:]
+    for s in all_slide_scores:
+        num = s.get("slide_num", "?")
+        dim_scores = [s.get(d, 5) for d in dims]
+        avg = sum(dim_scores) / len(dim_scores)
+        per_slide_avg.append({"slide_num": num, "avg": round(avg, 1), "dims": {d: s.get(d, 5) for d in dims}})
+        slide_issues = s.get("issues", []) or []
+        if slide_issues:
+            per_slide_issues[str(num)] = slide_issues
+            for issue in slide_issues:
+                issue_type = issue.get("type", "unknown") if isinstance(issue, dict) else "unknown"
+                where = issue.get("where", "") if isinstance(issue, dict) else ""
+                fix = issue.get("fix", str(issue)) if isinstance(issue, dict) else str(issue)
+                flat_issues.append(f"Slide {num} [{issue_type}] {where}: {fix}")
 
-            result = json.loads(text)
-            slides_scores = result.get("slides", [])
+    overall = sum(s["avg"] for s in per_slide_avg) / len(per_slide_avg) if per_slide_avg else 0
+    PASS_THRESHOLD = 7.0  # stricter than before
+    passed = overall >= PASS_THRESHOLD
 
-            # Calculate averages
-            all_scores = []
-            issues = []
-            for s in slides_scores:
-                avg = (s.get("visual_balance", 5) + s.get("text_readability", 5) +
-                       s.get("data_density", 5) + s.get("professionalism", 5)) / 4
-                all_scores.append(avg)
-                if s.get("issues"):
-                    issues.extend([f"Slide {s.get('slide_num', '?')}: {issue}" for issue in s["issues"]])
-
-            overall = sum(all_scores) / len(all_scores) if all_scores else 0
-            passed = overall >= 6.5
-
-            return {
-                "passed": passed,
-                "overall_score": round(overall, 1),
-                "slide_scores": slides_scores,
-                "issues": issues,
-                "sampled_count": len(sampled),
-                "total_slides": len(slide_images),
-            }
-    except Exception as e:
-        print(f"[visual_qa] Vision API error: {e}")
-        return {"passed": True, "note": f"Vision API 실패 — 스킵: {e}", "scores": []}
+    return {
+        "passed": passed,
+        "overall_score": round(overall, 1),
+        "threshold": PASS_THRESHOLD,
+        "total_slides": len(slide_images),
+        "slide_scores": per_slide_avg,
+        "per_slide_issues": per_slide_issues,
+        "issues": flat_issues,
+        "verdicts": overall_verdicts,
+    }
 
 
 async def convert_to_pdf(pptx_path):
@@ -717,22 +778,97 @@ async def run_pipeline(job_id: str, intake: dict, api_key: str):
 
         job["progress"] = 88
 
-        # ── Phase 5.5: Visual QA ────────────────────────────────
-        job["phase"] = "Phase 5.5: 시각 QA"
+        # ── Phase 5.5: Visual QA Fix Loop ───────────────────────
+        # Iteratively improve the deck using audit + visual QA feedback.
+        # Max 2 revision iterations after the initial generation.
+        job["phase"] = "Phase 5.5: 시각 QA 루프"
         job["progress"] = 90
 
-        vqa_result = await visual_qa(pptx_path, project_dir, api_key)
-        _save_json(project_dir, "visual_qa.json", vqa_result)
+        MAX_FIX_ITERATIONS = 2
+        fix_history = []
+        current_audit = {}
 
-        if vqa_result.get("passed"):
-            score = vqa_result.get("overall_score", "N/A")
-            job["results"]["visual_qa"] = f"통과 (점수: {score})"
-            print(f"[visual_qa] Passed with score {score}")
-        else:
-            score = vqa_result.get("overall_score", 0)
-            issues = vqa_result.get("issues", [])
-            job["results"]["visual_qa"] = f"미달 (점수: {score})"
-            print(f"[visual_qa] Failed with score {score}: {issues[:3]}")
+        # Load audit.json from initial assembly
+        initial_audit_path = os.path.join(project_dir, "audit.json")
+        if os.path.exists(initial_audit_path):
+            try:
+                with open(initial_audit_path, "r", encoding="utf-8") as f:
+                    current_audit = json.load(f)
+            except Exception as e:
+                print(f"[fix_loop] Could not load initial audit.json: {e}")
+
+        for iteration in range(MAX_FIX_ITERATIONS + 1):
+            iter_label = f"iter_{iteration}"
+            print(f"[fix_loop] ----- Iteration {iteration} -----")
+
+            # Run visual QA
+            vqa_result = await visual_qa(pptx_path, project_dir, api_key)
+            _save_json(project_dir, f"visual_qa_{iter_label}.json", vqa_result)
+
+            # Combined pass check: audit passed AND visual QA passed
+            audit_passed = current_audit.get("passed", True)
+            visual_passed = vqa_result.get("passed", True)
+            overall_score = vqa_result.get("overall_score", 0)
+
+            fix_history.append({
+                "iteration": iteration,
+                "overall_score": overall_score,
+                "audit_passed": audit_passed,
+                "visual_passed": visual_passed,
+                "audit_issues": len(current_audit.get("issues", [])),
+                "visual_issues": len(vqa_result.get("issues", [])),
+            })
+
+            print(f"[fix_loop] iter {iteration}: score={overall_score}, audit_pass={audit_passed}, visual_pass={visual_passed}")
+            print(f"[fix_loop] iter {iteration}: audit_issues={len(current_audit.get('issues', []))}, visual_issues={len(vqa_result.get('issues', []))}")
+
+            # If both pass or we've hit max iterations, stop
+            if (audit_passed and visual_passed) or iteration >= MAX_FIX_ITERATIONS:
+                job["results"]["visual_qa"] = (
+                    f"통과 (점수: {overall_score}, {iteration + 1}회차)"
+                    if (audit_passed and visual_passed)
+                    else f"미달 (점수: {overall_score}, {MAX_FIX_ITERATIONS + 1}회차 후 중단)"
+                )
+                break
+
+            # Otherwise, revise and re-assemble
+            try:
+                print(f"[fix_loop] Revising slides JSON with feedback...")
+                job["phase"] = f"Phase 5.5: 수정 반복 {iteration + 1}/{MAX_FIX_ITERATIONS}"
+
+                # Load current slides.json
+                slides_json_path = os.path.join(project_dir, "slides.json")
+                with open(slides_json_path, "r", encoding="utf-8") as f:
+                    current_slides = json.load(f)
+
+                from app.writer import revise_slides_with_feedback
+                revised_slides = await revise_slides_with_feedback(
+                    current_slides, current_audit, vqa_result, api_key
+                )
+                _save_json(project_dir, f"slides_revised_{iter_label}.json", revised_slides)
+
+                # Re-run assembler
+                assembler_result = await run_assembler(project_dir, revised_slides)
+                if not assembler_result.get("success"):
+                    print(f"[fix_loop] Assembler failed in iter {iteration}: {assembler_result.get('error')}")
+                    job["results"]["visual_qa"] = f"미달 (assembler 재실행 실패, 점수: {overall_score})"
+                    break
+
+                pptx_path = assembler_result["path"]
+                current_audit = assembler_result.get("audit", {})
+                print(f"[fix_loop] iter {iteration + 1}: re-assembled with {current_audit.get('totalSlides', '?')} slides")
+
+            except Exception as e:
+                print(f"[fix_loop] Revision error in iter {iteration}: {e}")
+                job["results"]["visual_qa"] = f"미달 (수정 에러, 점수: {overall_score})"
+                break
+
+        # Save final fix loop history
+        _save_json(project_dir, "fix_loop_history.json", {
+            "iterations": fix_history,
+            "max_iterations": MAX_FIX_ITERATIONS,
+            "final_score": fix_history[-1]["overall_score"] if fix_history else 0,
+        })
 
         job["progress"] = 95
 
