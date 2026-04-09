@@ -1,12 +1,14 @@
 FROM python:3.12-slim
 
-# Node.js 20
-RUN curl -fsSL https://deb.nodesource.com/setup_20.x | bash - \
-    && apt-get install -y nodejs
+# Install curl first, then Node.js 20
+RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates \
+    && curl -fsSL https://deb.nodesource.com/setup_20.x | bash - \
+    && apt-get install -y nodejs \
+    && rm -rf /var/lib/apt/lists/*
 
-# LibreOffice (PDF) + poppler (thumbnails) + gcc (soffice shim)
-RUN apt-get install -y --no-install-recommends \
-    libreoffice-writer poppler-utils gcc \
+# LibreOffice (PDF) + poppler (thumbnails)
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libreoffice-writer poppler-utils \
     && apt-get clean && rm -rf /var/lib/apt/lists/*
 
 # Fonts
