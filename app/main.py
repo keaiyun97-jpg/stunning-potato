@@ -375,46 +375,59 @@ async def content_qa(pptx_path, intake):
     return {"passed": len(issues) == 0, "issues": issues}
 
 
-VISUAL_QA_PROMPT = """당신은 프레젠테이션 슬라이드 품질 검토 전문가입니다.
-제공된 {n}장의 슬라이드 이미지를 꼼꼼히 분석하세요.
-각 슬라이드마다 발견한 구체적 문제점을 기록하고, LLM이 JSON을 수정해서 고칠 수 있는 형태로 돌려주세요.
+VISUAL_QA_PROMPT = """당신은 프레젠테이션 시각 검수 전문가입니다.
 
-## 평가 차원 (각 0~10점)
-1. **readability** — 텍스트 가독성. 배경/글씨 색상 대비, 크기, 잘림/오버플로 여부. 글씨가 안 보이거나 잘리면 3점 이하.
-2. **layout** — 요소 배치, 여백, 정렬. 요소가 겹치거나 경계 밖으로 나가면 3점 이하.
-3. **density** — 슬라이드 정보량. 빈 공간이 많거나 카드 1~2개만 있으면 5점 이하. Perplexity/Skywork 급은 8점 이상.
+**철학: 문제가 있다고 가정하라. 당신의 일은 그것을 찾는 것이다.**
+첫 렌더링은 거의 항상 틀리다. "괜찮아 보인다"는 게으름이다. 반드시 문제를 찾아내라.
+이슈 0개라고 쉽게 판단하지 말고, 더 비판적으로 재검토한 후에만 "이슈 없음"이라고 답하라.
+
+제공된 {n}장의 슬라이드 이미지를 꼼꼼히 분석하세요.
+
+## 평가 차원 (각 0~10점, 엄격하게)
+1. **readability** — 텍스트 가독성. 배경/글씨 색상 대비, 크기, 잘림/오버플로. 글씨가 안 보이거나 잘리면 3점.
+2. **layout** — 요소 배치, 여백, 정렬. 요소가 겹치거나 경계 밖이면 3점.
+3. **density** — 슬라이드 정보량. 빈 공간이 30% 이상이거나 카드 1~2개면 5점 이하. Perplexity/Skywork 급은 8점 이상.
 4. **polish** — 전문가 수준의 디자인 완성도. 타이포 위계, 색상 조화, 디테일.
 
-## 반드시 감지해야 할 문제 유형
-- **color_contrast**: 배경과 텍스트 색상이 비슷해서 잘 안 보임
-- **text_overflow**: 텍스트가 박스 밖으로 나가거나 잘림
-- **element_overlap**: 두 요소가 겹침
-- **empty_space**: 슬라이드 절반 이상이 빈 공간
-- **data_sparse**: 카드/항목이 너무 적음 (KPI 1~2개, 불릿 1~2줄)
-- **layout_broken**: 레이아웃 자체가 깨짐 (카드 정렬 어긋남, 가운데 정렬 실패 등)
-- **low_variety**: 연속된 슬라이드가 동일한 레이아웃 반복
-- **placeholder_text**: "TBD", "내용", "예시" 같은 더미 텍스트 잔존
+## 반드시 확인할 10가지 체크리스트 (스킬 기반)
+1. **요소 겹침 (element_overlap)** — 텍스트가 도형을 관통, 라인이 글자를 가로지름
+2. **텍스트 잘림 (text_overflow)** — 박스 경계 넘침, 글자가 잘려 보이지 않음
+3. **출처/푸터 충돌 (footer_collision)** — 하단 영역에서 위 콘텐츠와 겹침
+4. **간격 부족 (spacing_broken)** — 요소 간 < 0.3인치 또는 불균일
+5. **여백 부족 (margin_broken)** — 가장자리 여백 < 0.5인치 (요소가 너무 가장자리)
+6. **정렬 불일치 (alignment_broken)** — 유사 요소(카드, 컬럼)의 수직/수평 정렬 어긋남
+7. **저대비 (color_contrast)** — 밝은 배경에 밝은 텍스트, 어두운 배경에 어두운 아이콘
+8. **과도한 줄바꿈 (excessive_wrap)** — 텍스트 박스가 너무 좁아 한 단어씩 끊김
+9. **플레이스홀더 잔존 (placeholder_text)** — "xxxx", "lorem", "입력해", "TODO", "예시", "TBD"
+10. **빈 공간 낭비 (empty_space)** — 슬라이드의 30% 이상 비어있음
+
+## 추가 확인 항목
+- **레이아웃 반복 (layout_repetition)** — 연속된 슬라이드가 동일한 시각 구성
+- **데이터 부족 (data_sparse)** — KPI 1~2개, 불릿 1~2줄 (풍부하지 않음)
+- **타이포 위계 부재 (typography_weak)** — 타이틀과 본문 크기 차이 < 10pt
+- **AI 슬롭 특징 (ai_slop)** — 타이틀 아래 악센트 라인, 기본 파란색, 중앙정렬 본문
 
 ## 출력 형식 (JSON만)
 {{
   "slides": [
     {{
       "slide_num": 1,
-      "readability": 8,
-      "layout": 9,
-      "density": 7,
-      "polish": 8,
+      "readability": 7,
+      "layout": 8,
+      "density": 6,
+      "polish": 7,
       "issues": [
-        {{"type": "color_contrast", "where": "타이틀", "fix": "primary 색상을 더 어둡게 (예: 1E293B)"}},
-        {{"type": "data_sparse", "where": "KPI 카드", "fix": "카드 3~4개로 늘리고 각 카드에 value/label/description/subValue 채우기"}}
+        {{"type": "color_contrast", "where": "타이틀 텍스트", "severity": "critical", "fix": "primary 색상을 1E293B로 변경하여 흰 텍스트와 대비 5:1 이상 확보"}},
+        {{"type": "data_sparse", "where": "KPI 카드 영역", "severity": "warning", "fix": "카드 1개 → 3~4개로 늘리고 각 카드에 value/label/description 채우기"}}
       ]
-    }},
-    ...
+    }}
   ],
-  "overall_verdict": "한 문장 요약"
+  "overall_verdict": "전체 덱의 핵심 문제 한 문장"
 }}
 
-issues 배열은 문제가 있을 때만 작성. 완벽한 슬라이드는 issues=[]. JSON만 출력."""
+severity는 critical/warning/info 중 하나.
+issues가 빈 배열이면 "완벽하다" — 그러나 정말로 그런지 한 번 더 확인.
+JSON만 출력. 마크다운 금지."""
 
 
 async def _vision_eval_batch(images_b64: list, start_num: int, api_key: str) -> dict:
@@ -506,25 +519,33 @@ async def visual_qa(pptx_path: str, project_dir: str, api_key: str) -> dict:
     if not valid_b64:
         return {"passed": True, "skipped": True, "reason": "이미지 로드 실패"}
 
-    # Step 4: Batch eval — 5 slides per request (keeps context window manageable)
+    # Step 4: Batch eval PARALLEL — 5 slides per request, all batches concurrent
     BATCH_SIZE = 5
+    batches = []
+    for batch_start in range(0, len(all_b64), BATCH_SIZE):
+        batch = [b for b in all_b64[batch_start:batch_start + BATCH_SIZE] if b]
+        if batch:
+            batches.append((batch_start + 1, batch))
+
+    print(f"[visual_qa] Launching {len(batches)} parallel Vision calls ({len(all_b64)} slides total)")
+
+    async def _safe_eval(start_num, batch):
+        try:
+            return await _vision_eval_batch(batch, start_num, api_key)
+        except Exception as e:
+            print(f"[visual_qa] Batch {start_num} failed: {e}")
+            return None
+
+    batch_results = await asyncio.gather(*[_safe_eval(s, b) for s, b in batches])
+
     all_slide_scores = []
     overall_verdicts = []
-
-    for batch_start in range(0, len(all_b64), BATCH_SIZE):
-        batch = all_b64[batch_start:batch_start + BATCH_SIZE]
-        batch = [b for b in batch if b]
-        if not batch:
+    for r in batch_results:
+        if r is None:
             continue
-        try:
-            print(f"[visual_qa] Evaluating batch {batch_start + 1}-{batch_start + len(batch)}")
-            result = await _vision_eval_batch(batch, batch_start + 1, api_key)
-            all_slide_scores.extend(result.get("slides", []))
-            if result.get("overall_verdict"):
-                overall_verdicts.append(result["overall_verdict"])
-        except Exception as e:
-            print(f"[visual_qa] Batch eval error: {e}")
-            continue
+        all_slide_scores.extend(r.get("slides", []))
+        if r.get("overall_verdict"):
+            overall_verdicts.append(r["overall_verdict"])
 
     if not all_slide_scores:
         return {"passed": True, "skipped": True, "reason": "Vision API 평가 실패"}
@@ -608,6 +629,119 @@ def cleanup_old_jobs():
 # ---------------------------------------------------------------------------
 # Generate with retry
 # ---------------------------------------------------------------------------
+
+
+async def run_safe_runner(project_dir: str, js_code: str) -> dict:
+    """Write create_slides.js and execute via safe_runner.js.
+
+    Returns { success, pptx_path, audit, fixes, slides_created, stdout }.
+    """
+    js_path = os.path.join(project_dir, "create_slides.js")
+    with open(js_path, "w", encoding="utf-8") as f:
+        f.write(js_code)
+
+    runner_path = os.path.join(APP_ROOT, "references", "safe_runner.js")
+    env = {**os.environ, "NODE_PATH": NODE_MODULES}
+
+    try:
+        result = subprocess.run(
+            ["node", runner_path, js_path, project_dir],
+            cwd=project_dir,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            env=env,
+        )
+    except subprocess.TimeoutExpired:
+        return {"success": False, "error": "safe_runner timeout after 120s"}
+
+    stdout = result.stdout[-2000:] if result.stdout else ""
+    stderr = result.stderr[-2000:] if result.stderr else ""
+
+    # Load audit + summary if produced
+    audit = {}
+    summary = {}
+    try:
+        audit_path = os.path.join(project_dir, "audit.json")
+        if os.path.exists(audit_path):
+            with open(audit_path, "r", encoding="utf-8") as f:
+                audit = json.load(f)
+    except Exception as e:
+        print(f"[safe_runner] audit.json load error: {e}")
+
+    try:
+        summary_path = os.path.join(project_dir, "safe_runner_summary.json")
+        if os.path.exists(summary_path):
+            with open(summary_path, "r", encoding="utf-8") as f:
+                summary = json.load(f)
+    except Exception as e:
+        print(f"[safe_runner] summary load error: {e}")
+
+    pptx_path = os.path.join(project_dir, "output.pptx")
+    if not os.path.exists(pptx_path):
+        return {
+            "success": False,
+            "error": f"PPTX not generated. stdout: {stdout[:500]} stderr: {stderr[:500]}",
+            "audit": audit,
+        }
+
+    return {
+        "success": True,
+        "pptx_path": pptx_path,
+        "audit": audit,
+        "fixes": summary.get("fixes", []),
+        "slides_created": summary.get("slidesCreated", 0),
+        "stdout": stdout,
+    }
+
+
+async def generate_via_code_with_retry(
+    slide_plan: str,
+    research_data: dict,
+    intake: dict,
+    api_key: str,
+    project_dir: str,
+) -> dict:
+    """Phase 4 hybrid code path: LLM generates full JS, safe_runner executes.
+
+    Uses up to 2 LLM retries if execution fails catastrophically (no slides).
+    Does NOT loop on quality issues — that's handled by the Visual QA fix loop.
+    """
+    from app.writer import generate_slides_code, revise_slides_code
+
+    max_attempts = 2
+    last_error = None
+    js_code = None
+
+    for attempt in range(1, max_attempts + 1):
+        print(f"[generate_code] Attempt {attempt}/{max_attempts}")
+        try:
+            if attempt == 1:
+                js_code = await generate_slides_code(slide_plan, research_data, intake, api_key)
+            else:
+                # Re-generate from scratch with error context rather than fix
+                # (safer than trying to patch broken code)
+                js_code = await generate_slides_code(slide_plan, research_data, intake, api_key)
+        except Exception as e:
+            last_error = f"LLM codegen error: {e}"
+            print(f"[generate_code] {last_error[:200]}")
+            continue
+
+        # Run safe_runner
+        result = await run_safe_runner(project_dir, js_code)
+        if result.get("success") and result.get("slides_created", 0) >= 5:
+            print(f"[generate_code] Success with {result['slides_created']} slides, fixes: {result.get('fixes')}")
+            return result
+
+        last_error = result.get("error", f"only {result.get('slides_created', 0)} slides")
+        print(f"[generate_code] Attempt {attempt} failed: {last_error[:200]}")
+
+    # Fallback: return whatever we have (may have some slides via try/catch)
+    return {
+        "success": False,
+        "error": last_error,
+        "pptx_path": os.path.join(project_dir, "output.pptx"),
+    }
 
 
 async def generate_with_retry(slide_plan, research_data, intake, api_key, project_dir):
@@ -753,16 +887,28 @@ async def run_pipeline(job_id: str, intake: dict, api_key: str):
         job["progress"] = 50
         job["results"]["design"] = "완료"
 
-        # ── Phase 4 (50→80%): GENERATE with retry ───────────────────
-        job["phase"] = "Phase 4: PPTX 생성"
+        # ── Phase 4 (50→80%): GENERATE via code-path (Phase 4 hybrid) ─
+        job["phase"] = "Phase 4: PPTX 생성 (하이브리드 코드)"
         job["progress"] = 55
 
-        gen_result = await generate_with_retry(
+        # NEW: Hybrid code path — LLM generates full PptxGenJS code,
+        # safe_runner sanitizes + executes with per-slide error isolation.
+        gen_result = await generate_via_code_with_retry(
             slide_plan, research_data, intake, api_key, project_dir,
         )
 
+        if not gen_result.get("success"):
+            # Fallback to legacy JSON path if code path completely failed
+            print(f"[pipeline] Code path failed, falling back to JSON path: {gen_result.get('error', '')[:200]}")
+            job["phase"] = "Phase 4: JSON fallback"
+            gen_result = await generate_with_retry(
+                slide_plan, research_data, intake, api_key, project_dir,
+            )
+
         job["progress"] = 80
-        job["results"]["generate"] = "완료"
+        slides_created = gen_result.get("slides_created", "?")
+        fixes = gen_result.get("fixes", [])
+        job["results"]["generate"] = f"완료 ({slides_created}장, sanitize: {len(fixes)}개 수정)"
 
         # ── Phase 5 (85→95%): QA ────────────────────────────────────
         job["phase"] = "Phase 5: 콘텐츠 QA"
@@ -831,32 +977,68 @@ async def run_pipeline(job_id: str, intake: dict, api_key: str):
                 )
                 break
 
-            # Otherwise, revise and re-assemble
-            try:
-                print(f"[fix_loop] Revising slides JSON with feedback...")
-                job["phase"] = f"Phase 5.5: 수정 반복 {iteration + 1}/{MAX_FIX_ITERATIONS}"
-
-                # Load current slides.json
-                slides_json_path = os.path.join(project_dir, "slides.json")
-                with open(slides_json_path, "r", encoding="utf-8") as f:
-                    current_slides = json.load(f)
-
-                from app.writer import revise_slides_with_feedback
-                revised_slides = await revise_slides_with_feedback(
-                    current_slides, current_audit, vqa_result, api_key
-                )
-                _save_json(project_dir, f"slides_revised_{iter_label}.json", revised_slides)
-
-                # Re-run assembler
-                assembler_result = await run_assembler(project_dir, revised_slides)
-                if not assembler_result.get("success"):
-                    print(f"[fix_loop] Assembler failed in iter {iteration}: {assembler_result.get('error')}")
-                    job["results"]["visual_qa"] = f"미달 (assembler 재실행 실패, 점수: {overall_score})"
+            # Early termination: if score didn't improve between iterations, stop
+            if iteration >= 1 and len(fix_history) >= 2:
+                prev_score = fix_history[-2]["overall_score"]
+                curr_score = overall_score
+                if curr_score - prev_score < 0.3:
+                    print(f"[fix_loop] Score plateau ({prev_score} → {curr_score}), stopping early")
+                    job["results"]["visual_qa"] = f"미달 (점수 정체: {curr_score}, 조기 종료)"
                     break
 
-                pptx_path = assembler_result["path"]
-                current_audit = assembler_result.get("audit", {})
-                print(f"[fix_loop] iter {iteration + 1}: re-assembled with {current_audit.get('totalSlides', '?')} slides")
+            # Otherwise, revise and re-run
+            try:
+                print(f"[fix_loop] Revising create_slides.js with feedback...")
+                job["phase"] = f"Phase 5.5: 수정 반복 {iteration + 1}/{MAX_FIX_ITERATIONS}"
+
+                # Load current create_slides.js (code path)
+                code_path = os.path.join(project_dir, "create_slides.js")
+                if os.path.exists(code_path):
+                    with open(code_path, "r", encoding="utf-8") as f:
+                        current_code = f.read()
+
+                    from app.writer import revise_slides_code
+                    # Collect failed slide numbers for targeted fix
+                    failed_slides = list((vqa_result.get("per_slide_issues") or {}).keys())
+                    revised_code = await revise_slides_code(
+                        current_code, current_audit, vqa_result, failed_slides, api_key,
+                    )
+
+                    # Save revised version
+                    with open(os.path.join(project_dir, f"create_slides_iter_{iteration + 1}.js"), "w", encoding="utf-8") as f:
+                        f.write(revised_code)
+
+                    # Re-run safe_runner
+                    runner_result = await run_safe_runner(project_dir, revised_code)
+                    if not runner_result.get("success"):
+                        print(f"[fix_loop] Safe runner failed in iter {iteration}: {runner_result.get('error')}")
+                        job["results"]["visual_qa"] = f"미달 (재실행 실패, 점수: {overall_score})"
+                        break
+
+                    pptx_path = runner_result["pptx_path"]
+                    current_audit = runner_result.get("audit", {})
+                    print(f"[fix_loop] iter {iteration + 1}: re-ran with {runner_result.get('slides_created', '?')} slides")
+
+                else:
+                    # Fallback: JSON path (legacy)
+                    slides_json_path = os.path.join(project_dir, "slides.json")
+                    if os.path.exists(slides_json_path):
+                        with open(slides_json_path, "r", encoding="utf-8") as f:
+                            current_slides = json.load(f)
+                        from app.writer import revise_slides_with_feedback
+                        revised_slides = await revise_slides_with_feedback(
+                            current_slides, current_audit, vqa_result, api_key
+                        )
+                        _save_json(project_dir, f"slides_revised_{iter_label}.json", revised_slides)
+                        assembler_result = await run_assembler(project_dir, revised_slides)
+                        if not assembler_result.get("success"):
+                            job["results"]["visual_qa"] = f"미달 (JSON fallback 실패)"
+                            break
+                        pptx_path = assembler_result["path"]
+                        current_audit = assembler_result.get("audit", {})
+                    else:
+                        print("[fix_loop] No code or JSON artifact to revise")
+                        break
 
             except Exception as e:
                 print(f"[fix_loop] Revision error in iter {iteration}: {e}")

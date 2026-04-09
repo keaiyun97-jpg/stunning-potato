@@ -403,6 +403,411 @@ def build_slides_json_prompt(slide_plan: str, research_data: dict, intake: dict)
 - **모든 슬라이드에 subtitle 작성** (titleSlide, closingSlide 제외)"""
 
 
+# =============================================================================
+# PHASE 4: HYBRID CODE GENERATION
+# LLM generates full PptxGenJS code; assembler runs it with safety rails.
+# =============================================================================
+
+SYSTEM_PROMPT_JS_CODEGEN = """당신은 세계 최고 수준의 PptxGenJS 개발자이자 프레젠테이션 디자이너입니다.
+McKinsey, BCG, Perplexity, Skywork 수준의 극도로 세련된 슬라이드를 JavaScript 코드로 직접 생성합니다.
+
+절대 규칙:
+1. 완전한 실행 가능한 create_slides.js 파일을 출력합니다. require, deck 생성, 저장까지 전부.
+2. 각 슬라이드는 반드시 IIFE로 감쌉니다 — (() => { const sl = deck.addSlide(); ... })();
+3. 파일 저장은 마지막에 한 번: await deck.writeFile({ fileName: "output.pptx" });
+4. 모든 hex 색상은 6자리 (# 없이): "1E293B" O, "#1E293B" X, "1E293B80" X
+5. shadow offset 음수 금지 — 위쪽 그림자는 angle: 270 사용
+6. 옵션 객체 재사용 금지 — 매번 새 객체 또는 팩토리 함수 (PptxGenJS가 mutate함)
+7. 유니코드 "•" 사용 가능, 또는 bullet: true 사용
+8. 타이틀/섹션 디바이더/클로징 = 다크 배경 + 흰 텍스트. 내용 슬라이드 = 밝은 배경 + 어두운 텍스트.
+9. 다크/라이트 대비 샌드위치 구조. textDark는 bg 위에서, white는 primary 위에서 명확히 읽혀야 함.
+10. 레이아웃 반복 금지 — 각 슬라이드가 고유한 시각 구성.
+
+코드만 출력하세요. 설명/마크다운/주석블록 없이 순수 JavaScript."""
+
+
+JS_REFERENCE_HEADER = """// === REFERENCE PATTERN (반드시 따를 것) ===
+const pptxgen = require("pptxgenjs");
+const deck = new pptxgen();
+deck.layout = "LAYOUT_16x9";  // 10" x 5.625"
+
+const COLORS = {
+  primary: "1E293B",     // 타이틀/섹션/클로징 배경 — 반드시 어둡게
+  bg: "F8FAFC",          // 내용 슬라이드 배경 — 반드시 밝게
+  white: "FFFFFF",
+  accent: "3B82F6",      // 포인트/강조 — 흰 배경 위에서 대비 4:1 이상
+  accentDark: "1E3A5F",
+  textDark: "0F172A",    // 본문 텍스트
+  textMid: "475569",
+  textLight: "94A3B8",
+  divider: "E2E8F0",
+  chartTeal: "20808D",
+  chartRust: "A84B2F",
+  chartGold: "FFC553",
+  success: "10B981",
+  warning: "F59E0B",
+};
+const FONTS = { heading: "Pretendard", body: "Pretendard" };
+
+// Fresh style factories (매번 새 객체)
+const cardStyle = (extra = {}) => ({
+  fill: { color: COLORS.white },
+  shadow: { type: "outer", color: "1E293B", blur: 6, offset: 2, angle: 150, opacity: 0.08 },
+  rectRadius: 0.15, ...extra
+});
+const sourceText = (sources) => {
+  const parts = [{ text: "Source: ", options: { fontSize: 7, color: COLORS.textLight, fontFace: FONTS.body } }];
+  sources.forEach((s, i) => {
+    parts.push({ text: s.name, options: { fontSize: 7, color: COLORS.textLight, fontFace: FONTS.body, hyperlink: { url: s.url } } });
+    if (i < sources.length - 1) parts.push({ text: ", ", options: { fontSize: 7, color: COLORS.textLight, fontFace: FONTS.body } });
+  });
+  return parts;
+};
+
+// === 레이아웃 예시 ===
+
+// 1) TITLE SLIDE — 다크 배경 + 흰 텍스트 + 큰 타이틀
+(() => {
+  const sl = deck.addSlide();
+  sl.background = { color: COLORS.primary };
+  sl.addText("러닝 문화 트렌드 리포트", {
+    x: 0.8, y: 1.4, w: 8.4, h: 1.2,
+    fontSize: 40, fontFace: FONTS.heading, color: COLORS.white, bold: true, align: "left",
+  });
+  sl.addText("글로벌 시장 동향 및 한국 러닝 문화 심층 분석", {
+    x: 0.8, y: 2.6, w: 8.4, h: 0.6,
+    fontSize: 18, fontFace: FONTS.body, color: COLORS.white, align: "left",
+  });
+  sl.addText("2026.03", {
+    x: 0.8, y: 4.4, w: 3, h: 0.5,
+    fontSize: 16, fontFace: FONTS.body, color: COLORS.accent, align: "left",
+  });
+})();
+
+// 2) KPI 카드 3개 — 흰 카드 + 큰 수치 + divider + sub
+(() => {
+  const sl = deck.addSlide();
+  sl.background = { color: COLORS.bg };
+  sl.addText("글로벌 러닝 시장 규모", {
+    x: 0.7, y: 0.35, w: 8.6, h: 0.55,
+    fontSize: 24, fontFace: FONTS.heading, color: COLORS.textDark, bold: true,
+  });
+  sl.addText("2025년 기준 주요 시장 지표", {
+    x: 0.7, y: 0.85, w: 8.6, h: 0.35,
+    fontSize: 12, fontFace: FONTS.body, color: COLORS.textMid,
+  });
+  const cards = [
+    { value: "$19.5B", label: "러닝화 시장", sub: "CAGR 5.1%", subValue: "2034년 $30.5B" },
+    { value: "$30.6B", label: "러닝 의류", sub: "CAGR 6.74%", subValue: "아시아태평양 최고" },
+    { value: "$45.3B", label: "러닝 기어", sub: "CAGR 5.47%", subValue: "2032년 $69B" },
+  ];
+  cards.forEach((c, i) => {
+    const x = 0.5 + i * 3.1;
+    sl.addShape(deck.shapes.ROUNDED_RECTANGLE, { x, y: 1.4, w: 2.9, h: 3, ...cardStyle() });
+    sl.addText(c.value, { x, y: 1.6, w: 2.9, h: 0.9, fontSize: 36, fontFace: FONTS.heading, color: COLORS.accent, bold: true, align: "center", valign: "middle" });
+    sl.addText(c.label, { x: x+0.2, y: 2.55, w: 2.5, h: 0.45, fontSize: 13, fontFace: FONTS.heading, color: COLORS.textDark, bold: true, align: "center", valign: "middle" });
+    sl.addShape(deck.shapes.RECTANGLE, { x: x+0.4, y: 3.1, w: 2.1, h: 0.01, fill: { color: COLORS.divider } });
+    sl.addText(c.sub, { x: x+0.2, y: 3.2, w: 2.5, h: 0.35, fontSize: 11, fontFace: FONTS.body, color: COLORS.textMid, align: "center", valign: "middle" });
+    sl.addText(c.subValue, { x: x+0.2, y: 3.55, w: 2.5, h: 0.35, fontSize: 11, fontFace: FONTS.body, color: COLORS.accent, align: "center", valign: "middle", bold: true });
+  });
+})();
+
+// 3) 섹션 디바이더 — 큰 번호 + 제목
+(() => {
+  const sl = deck.addSlide();
+  sl.background = { color: COLORS.primary };
+  sl.addText("01", { x: 0.8, y: 1.6, w: 2, h: 1, fontSize: 72, fontFace: FONTS.heading, color: COLORS.accent, bold: true });
+  sl.addText("글로벌 러닝 시장 현황", { x: 0.8, y: 2.6, w: 8, h: 0.8, fontSize: 32, fontFace: FONTS.heading, color: COLORS.white, bold: true });
+  sl.addText("시장 규모, 성장률, 지역별 동향", { x: 0.8, y: 3.4, w: 8, h: 0.5, fontSize: 14, fontFace: FONTS.body, color: COLORS.textLight });
+})();
+
+// 4) 차트 + 인사이트 카드 (좌: 차트, 우: 카드)
+(() => {
+  const sl = deck.addSlide();
+  sl.background = { color: COLORS.bg };
+  sl.addText("글로벌 시장 성장 전망", {
+    x: 0.7, y: 0.35, w: 8.6, h: 0.55,
+    fontSize: 24, fontFace: FONTS.heading, color: COLORS.textDark, bold: true,
+  });
+  sl.addChart(deck.charts.BAR, [{
+    name: "매출", labels: ["2022","2023","2024","2025","2026"],
+    values: [19.5, 22.1, 25.4, 28.9, 32.7]
+  }], {
+    x: 0.5, y: 1.2, w: 5.5, h: 3.5, barDir: "col",
+    chartColors: [COLORS.accent],
+    showValue: true, dataLabelFontSize: 9,
+    catAxisLabelFontSize: 10, valAxisLabelFontSize: 9,
+    catGridLine: { style: "none" },
+    valGridLine: { color: COLORS.divider, style: "dash" },
+  });
+  sl.addShape(deck.shapes.ROUNDED_RECTANGLE, { x: 6.2, y: 1.2, w: 3.3, h: 3.5, ...cardStyle() });
+  sl.addText("핵심 인사이트", { x: 6.4, y: 1.35, w: 2.9, h: 0.4, fontSize: 14, fontFace: FONTS.heading, color: COLORS.accent, bold: true });
+  sl.addText("아시아태평양이 전세계 성장을 주도하며, 2026년까지 $32.7B 달성이 예상됨. 특히 한국/일본/중국이 핵심 성장 엔진.", {
+    x: 6.4, y: 1.85, w: 2.9, h: 2.7, fontSize: 11, fontFace: FONTS.body, color: COLORS.textDark, align: "left", valign: "top"
+  });
+})();
+
+// 5) CLOSING
+(() => {
+  const sl = deck.addSlide();
+  sl.background = { color: COLORS.primary };
+  sl.addText("감사합니다", { x: 0.8, y: 2.0, w: 8.4, h: 1.2, fontSize: 44, fontFace: FONTS.heading, color: COLORS.white, bold: true, align: "center" });
+  sl.addText("Q&A", { x: 0.8, y: 3.3, w: 8.4, h: 0.5, fontSize: 18, fontFace: FONTS.body, color: COLORS.accent, align: "center" });
+})();
+
+// 파일 저장 — 맨 마지막
+(async () => { await deck.writeFile({ fileName: "output.pptx" }); })();
+
+// === END REFERENCE ==="""
+
+
+def _load_example_reference() -> str:
+    """Load the example_create_slides.js file to inject as few-shot reference."""
+    try:
+        example_path = os.path.join(
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+            "references",
+            "example_create_slides.js",
+        )
+        with open(example_path, "r", encoding="utf-8") as f:
+            return f.read()
+    except Exception as e:
+        print(f"[writer] Could not load example reference: {e}")
+        return JS_REFERENCE_HEADER
+
+
+def build_codegen_prompt(slide_plan: str, research_data: dict, intake: dict) -> str:
+    language = intake.get("language", "ko")
+    lang_rule = {
+        "ko": "모든 텍스트는 한국어로 작성하라.",
+        "en": "Write all text in English.",
+        "ko-en": "타이틀/레이블은 한국어, 부연 설명은 영어로.",
+    }.get(language, "모든 텍스트는 한국어로 작성하라.")
+
+    # Theme hint
+    theme = intake.get("theme", "auto")
+    theme_hint = ""
+    if theme in BUILTIN_PRESETS:
+        theme_hint = f"권장 색상 팔레트 (수정 가능): {BUILTIN_PRESETS[theme]['COLORS']}"
+    elif theme in COLOR_PALETTES:
+        theme_hint = f"권장 색상 팔레트: {COLOR_PALETTES[theme]}"
+
+    # Design reference
+    design_ref = intake.get("design_reference", {})
+    design_block = ""
+    if design_ref:
+        design_block = (
+            f"\n## 디자인 참고 (사용자 업로드)\n"
+            f"- 색상: {design_ref.get('colors', {})}\n"
+            f"- 스타일: {design_ref.get('style', '')}\n"
+            f"- 레이아웃: {design_ref.get('layout_patterns', '')}\n"
+            f"- 인상: {design_ref.get('feel', '')}\n"
+            "위 색상/스타일을 COLORS에 반영하고, 레이아웃 특징을 시각에 적용하라.\n"
+        )
+
+    research_str = json.dumps(research_data, ensure_ascii=False)[:8000]
+    slide_count_hint = intake.get("slide_count", "15-20")
+
+    # Load full 981-line example as few-shot reference
+    example_code = _load_example_reference()
+
+    return f"""다음 슬라이드 플랜과 리서치 데이터를 바탕으로 **완전한 PptxGenJS JavaScript 코드**를 생성하라.
+
+## 철학
+당신은 Perplexity Computer / Skywork 급 프레젠테이션 생성기다.
+각 슬라이드는 **맥킨지/BCG 컨설팅 덱 수준**의 시각 품질이어야 한다.
+"기본적인" 슬라이드는 금지. 모든 슬라이드에 **시각적 위계, 데이터, 디자인 디테일**이 있어야 한다.
+
+## 언어 지시
+{lang_rule}
+
+## 슬라이드 수
+최소 {slide_count_hint}장. 각 슬라이드는 반드시 **고유한 시각 구성** (동일 패턴 반복 절대 금지).
+
+## 테마
+{theme_hint}
+{design_block}
+
+## 슬라이드 플랜
+{slide_plan}
+
+## 리서치 데이터 (구체적 수치/통계를 슬라이드에 반드시 반영)
+{research_str}
+
+## 필수 구성
+- 타이틀 슬라이드 (1장, 다크 배경, 40pt+ 헤드라인)
+- 목차 (1장, 번호 + 제목 + 한줄 설명)
+- 섹션 디바이더 (주제별 3~5장, 다크 배경 + 큰 번호 60pt+)
+- 콘텐츠 슬라이드 (8~15장, 레이아웃 전부 다름)
+- 클로징 슬라이드 (1장)
+
+## 콘텐츠 밀도 (이보다 적으면 재생성)
+- KPI 카드: **반드시 3~4개**, value + label + sub + subValue 전부 채우기
+- 불릿 리스트: 좌우 각 **4~6개**
+- 차트: **최소 3개 데이터 포인트** + insight 카드
+- 데이터 테이블: **최소 4행**
+- 모든 슬라이드에 subtitle (title/divider/closing 제외)
+- 모든 슬라이드에 **리서치의 구체적 수치** 반드시 인용
+
+## 레이아웃 다양성 (21가지 중 10가지 이상 사용)
+매 슬라이드마다 완전히 다른 시각 구성 — 카드 그리드, 2단 비교, VS 비교, 차트+인사이트, 풀블리드 차트,
+퍼널, 타임라인, 프로세스 플로우, 벤 다이어그램, 스텝, 인용, 데이터 테이블, 아이콘 그리드, 브랜드 비교 카드,
+통계+맥락, 2개 카드 불릿, 복합 배치(KPI+차트+카드), 믹스드 데이터 카드, 인포그래픽 블록 등.
+
+각 레이아웃은 addShape/addText/addChart/addTable을 자유롭게 조합하여 구현. 좌표는 10"×5.625" 범위 내.
+
+## 색상 규칙 (위반 시 가독성 0)
+- **bg**는 밝아야 함 — F8FAFC, F1F5F9, FFFFFF (luminance > 0.7)
+- **primary**는 어두워야 함 — 1E293B, 0F172A (흰 텍스트 대비 4.5:1 이상)
+- **accent**는 흰 카드 위에서 대비 3:1 이상 — 3B82F6, 0D9488, CC2027
+- **textDark**는 bg 위에서 대비 4.5:1 이상 — 0F172A, 222222
+
+## Common Pitfalls (스킬 이식)
+1. `#` 없는 hex만 사용 — "FF0000" O, "#FF0000" X (파일 손상)
+2. 8자리 hex 금지 — `opacity` 별도 속성: `{{ color: "000000", opacity: 0.12 }}`
+3. 옵션 객체 재사용 금지 — **팩토리 함수 필수** (PptxGenJS가 mutate함)
+4. 유니코드 "•" 금지 — `bullet: true` 사용
+5. `breakLine: true` — 텍스트 배열 항목 사이에 필수
+6. shadow offset 음수 금지 — 위쪽 그림자는 `angle: 270`
+7. ROUNDED_RECTANGLE + 액센트 바 금지 — RECTANGLE 사용
+8. 타이틀 아래 악센트 라인 절대 금지 — AI 슬롭 특징
+9. bullets에 `lineSpacing` 금지 — `paraSpaceAfter` 사용
+10. 프레젠테이션 인스턴스 재사용 금지 — `new pptxgen()`
+11. 고정 박스에 긴 텍스트 → `shrinkText: true` 필수
+12. 요소 간 y 겹침 검증 — A의 y+h+0.3 ≤ B의 y
+
+## 디자인 원칙 (스킬 이식)
+- 모든 슬라이드에 시각 요소 — 이미지/차트/아이콘/도형. 텍스트만은 금지
+- 60-70% 주색 지배 — 1~2 보조색 + 1 강조색
+- 다크/라이트 대비 — 타이틀/섹션/클로징은 다크, 내용은 라이트 (샌드위치)
+- 시각 모티프 통일 — 라운드 카드, 원형 배지 등 하나 선택 후 유지
+- 여백 최소 0.5인치, 블록 간 0.3-0.5인치
+- 본문 왼쪽 정렬 — 타이틀만 중앙 가능
+- 출처는 반드시 하이퍼링크로
+
+## 참고 코드 (반드시 이 품질 수준을 따라라 — 레이아웃 패턴, 색상 체계, 카드 구조, 차트 스타일링 전부)
+```javascript
+{example_code[:15000]}
+```
+
+## 출력
+완전한 create_slides.js 파일을 출력하라. `const pptxgen = require("pptxgenjs")` 부터 `await deck.writeFile({{ fileName: "output.pptx" }})` 까지.
+**순수 JavaScript 코드만**. 설명/마크다운/코드펜스 없이. `node create_slides.js`로 즉시 실행 가능해야 한다."""
+
+
+async def generate_slides_code(
+    slide_plan: str,
+    research_data: dict,
+    intake: dict,
+    api_key: str,
+) -> str:
+    """Generate full PptxGenJS JavaScript code (hybrid approach).
+
+    Returns raw JavaScript code string that assembler/safe_runner will
+    sanitize and execute.
+    """
+    prompt = build_codegen_prompt(slide_plan, research_data, intake)
+    raw = await call_openrouter(
+        prompt=prompt,
+        model="anthropic/claude-opus-4.6",
+        system=SYSTEM_PROMPT_JS_CODEGEN,
+        api_key=api_key,
+        max_tokens=16000,
+    )
+    return extract_js_code(raw)
+
+
+def extract_js_code(raw: str) -> str:
+    """Strip markdown fences from LLM response, return raw JS."""
+    text = raw.strip()
+    # Remove markdown code fence if present
+    match = re.search(r'```(?:javascript|js)?\s*(.*?)```', text, re.DOTALL)
+    if match:
+        text = match.group(1).strip()
+    return text
+
+
+async def revise_slides_code(
+    current_code: str,
+    audit_feedback: dict,
+    visual_feedback: dict,
+    failed_slide_indices: list,
+    api_key: str,
+) -> str:
+    """Revise the generated JS code based on combined feedback.
+
+    If failed_slide_indices is provided, focuses the LLM on fixing only
+    those slides. Otherwise does a global revision.
+    """
+    # Build per-slide feedback
+    per_slide = {}
+    for num, issues in (visual_feedback.get("per_slide_issues") or {}).items():
+        for issue in issues:
+            if isinstance(issue, dict):
+                t = issue.get("type", "")
+                where = issue.get("where", "")
+                fix = issue.get("fix", "")
+                per_slide.setdefault(str(num), []).append(f"[{t}] {where} → {fix}")
+            else:
+                per_slide.setdefault(str(num), []).append(str(issue))
+
+    feedback_lines = []
+    target = failed_slide_indices or sorted(per_slide.keys(), key=lambda x: int(x) if str(x).isdigit() else 999)
+    for num in target:
+        issues = per_slide.get(str(num), [])
+        if issues:
+            feedback_lines.append(f"\n### Slide {num}")
+            feedback_lines.extend(f"- {msg}" for msg in issues)
+
+    feedback_block = "\n".join(feedback_lines) if feedback_lines else "(per-slide 이슈 없음)"
+
+    overall_lines = []
+    if visual_feedback.get("overall_score") is not None:
+        overall_lines.append(f"- 전체 시각 품질: {visual_feedback['overall_score']}/10 (목표 {visual_feedback.get('threshold', 7)}+)")
+    for v in (visual_feedback.get("verdicts") or [])[:3]:
+        overall_lines.append(f"- Vision 총평: {v}")
+    overall_block = "\n".join(overall_lines) if overall_lines else "(특이사항 없음)"
+
+    target_hint = ""
+    if failed_slide_indices:
+        target_hint = f"\n\n**문제 있는 슬라이드만 수정하라**: {failed_slide_indices}. 나머지 슬라이드는 **절대 변경하지 말고** 그대로 유지하라."
+
+    prompt = f"""이전에 생성한 PptxGenJS 코드에서 시각적 품질 문제가 발견되었다.
+아래 피드백을 반영하여 **수정된 전체 코드**를 출력하라.
+
+## 전체 피드백
+{overall_block}
+
+## 슬라이드별 피드백
+{feedback_block}
+{target_hint}
+
+## 수정 규칙
+1. 각 슬라이드 IIFE 구조 유지
+2. deck.writeFile은 맨 마지막에 한 번만
+3. 색상은 6자리 hex, # 금지
+4. 레이아웃이 반복되면 다른 시각 구성으로 교체
+5. 콘텐츠가 부족하면 리서치 데이터로 채워라
+6. 색상 대비 문제는 COLORS 객체 조정
+
+## 이전 코드
+```javascript
+{current_code[:15000]}
+```
+
+## 출력
+수정된 **완전한** JavaScript 코드만 출력하라. 마크다운/설명 금지. 순수 JS."""
+
+    raw = await call_openrouter(
+        prompt=prompt,
+        model="anthropic/claude-opus-4.6",
+        system=SYSTEM_PROMPT_JS_CODEGEN,
+        api_key=api_key,
+        max_tokens=16000,
+    )
+    return extract_js_code(raw)
+
+
 def extract_json(raw: str) -> dict:
     """LLM 응답에서 JSON 추출"""
     # Try to find JSON block in markdown
