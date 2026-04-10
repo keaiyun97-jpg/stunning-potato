@@ -212,8 +212,6 @@
                 <a class="download-btn" id="p1DesignSpec" href="#" style="background:#7B2D8B;font-size:13px;padding:8px 14px;">🎨 디자인 스펙 (MD)</a>
             </div>
 
-            <div id="p1IntermediateFiles" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:20px;"></div>
-
             <div style="background:#FFF8E1;border:1px solid #E0D5A8;border-radius:8px;padding:16px;margin-bottom:16px;">
                 <div style="font-weight:600;font-size:14px;color:#8B6914;margin-bottom:8px;">2단계: PPTX 렌더링</div>
                 <div style="font-size:13px;color:#666;margin-bottom:12px;">산출물을 확인한 후 PPTX를 생성하세요. Gamma, SkyWalk 등 외부 도구로도 활용 가능합니다.</div>
@@ -235,11 +233,6 @@
                 <a class="download-btn" id="downloadDesignSpec" href="#" style="background:#7B2D8B;">🎨 디자인 스펙 (MD)</a>
                 <a class="download-btn" id="downloadPdf" href="#" style="background:#2C3E50;display:none;">PDF 다운로드</a>
                 <a class="download-btn" id="downloadThumbnail" href="#" style="background:#7F8C8D;display:none;">썸네일</a>
-            </div>
-
-            <div class="output-group">
-                <h3>중간 산출물</h3>
-                <div class="output-files" id="intermediateFiles"></div>
             </div>
 
             <button class="btn" style="margin-top:16px;background:#7F8C8D" onclick="location.reload()">새 프레젠테이션 만들기</button>
@@ -408,27 +401,6 @@
                         document.getElementById('p1SlideGuide').href = '/api/download/' + job_id + '/slide-guide';
                         document.getElementById('p1Research').href = '/api/download/' + job_id + '/research';
                         document.getElementById('p1DesignSpec').href = '/api/download/' + job_id + '/design-spec';
-                        // 중간 산출물
-                        fetch('/api/files/' + job_id).then(r => r.json()).then(data => {
-                            const showFiles = {
-                                '02b-topic-brief.md': '주제 브리프',
-                                '03-slide-plan.md': '슬라이드 설계서',
-                                'export-research.md': '리서치 보고서 (MD)',
-                                'export-design-spec.md': '디자인 스펙',
-                            };
-                            const box = document.getElementById('p1IntermediateFiles');
-                            box.innerHTML = '';
-                            (data.files || []).forEach(f => {
-                                const name = typeof f === 'string' ? f : f.name;
-                                const label = showFiles[name];
-                                if (!label) return;
-                                const a = document.createElement('a');
-                                a.href = '/api/download/' + job_id + '/file/' + name;
-                                a.textContent = label;
-                                a.className = 'output-file';
-                                box.appendChild(a);
-                            });
-                        });
                     }, 500);
                 }
 
@@ -459,26 +431,6 @@
                             document.getElementById('downloadThumbnail').href = '/api/download/' + job_id + '/thumbnail';
                             document.getElementById('downloadThumbnail').style.display = 'inline-block';
                         }
-                        fetch('/api/files/' + job_id).then(r => r.json()).then(data => {
-                            const showFiles = {
-                                '02b-topic-brief.md': '주제 브리프',
-                                '03-slide-plan.md': '슬라이드 설계서',
-                                'export-research.md': '리서치 보고서 (MD)',
-                                'export-design-spec.md': '디자인 스펙',
-                            };
-                            const box = document.getElementById('intermediateFiles');
-                            box.innerHTML = '';
-                            (data.files || []).forEach(f => {
-                                const name = typeof f === 'string' ? f : f.name;
-                                const label = showFiles[name];
-                                if (!label) return;
-                                const a = document.createElement('a');
-                                a.href = '/api/download/' + job_id + '/file/' + name;
-                                a.textContent = label;
-                                a.className = 'output-file';
-                                box.appendChild(a);
-                            });
-                        });
                     }, 800);
                 }
 

@@ -19,7 +19,7 @@ from app.presets import (
 
 _DEFAULT_MODEL = "anthropic/claude-opus-4.6"
 _PLAN_MODEL = "anthropic/claude-opus-4.6"  # strategic structure
-_CODEGEN_MODEL = "anthropic/claude-opus-4.6"  # quality-first: same model for all
+_CODEGEN_MODEL = "anthropic/claude-sonnet-4-6"  # JS 코드 생성은 Sonnet이 빠르고 안정적
 _DEFAULT_MAX_TOKENS = 8000
 _OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 

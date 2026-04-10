@@ -1113,7 +1113,7 @@ async def generate_via_code_with_retry(
     }
 
 
-async def generate_with_retry(slide_plan, research_data, intake, api_key, project_dir):
+async def generate_with_retry(slide_plan, research_data, intake, api_key, project_dir, section_contents=None):
     """Generate slides JSON and assemble PPTX with up to 3 retry attempts."""
     max_attempts = 3
     last_error = None
@@ -1352,7 +1352,7 @@ async def run_phase2(job_id: str):
             print(f"[pipeline] Code path failed, falling back to JSON path: {gen_result.get('error', '')[:200]}")
             job["phase"] = "Phase 2: JSON fallback"
             gen_result = await generate_with_retry(
-                slide_plan, research_data, intake, api_key, project_dir,
+                slide_plan, research_data, intake, api_key, project_dir, section_contents,
             )
 
         job["progress"] = 80
