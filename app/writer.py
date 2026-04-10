@@ -17,9 +17,9 @@ from app.presets import (
     PURPOSE_STRUCTURES,
 )
 
-_DEFAULT_MODEL = "anthropic/claude-sonnet-4"
+_DEFAULT_MODEL = "anthropic/claude-opus-4.6"
 _PLAN_MODEL = "anthropic/claude-opus-4.6"  # strategic structure
-_CODEGEN_MODEL = "google/gemini-3-flash-preview"  # visual design + fast + cheap
+_CODEGEN_MODEL = "anthropic/claude-opus-4.6"  # quality-first: same model for all
 _DEFAULT_MAX_TOKENS = 8000
 _OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 
@@ -601,7 +601,7 @@ def _load_example_reference() -> str:
         return JS_REFERENCE_HEADER
 
 
-def build_codegen_prompt(slide_plan: str, research_data: dict, intake: dict) -> str:
+def build_codegen_prompt(slide_plan: str, research_data: dict, intake: dict, section_contents: list[str] = None) -> str:
     language = intake.get("language", "ko")
     lang_rule = {
         "ko": "모든 텍스트는 한국어로 작성하라.",
@@ -630,7 +630,14 @@ def build_codegen_prompt(slide_plan: str, research_data: dict, intake: dict) -> 
             "위 색상/스타일을 COLORS에 반영하고, 레이아웃 특징을 시각에 적용하라.\n"
         )
 
-    research_str = json.dumps(research_data, ensure_ascii=False)[:8000]
+    # 섹션 콘텐츠가 있으면 우선 사용 (3배 밀도), 없으면 research_data fallback
+    if section_contents:
+        content_source = "\n\n---\n\n".join(
+            f"### 섹션 {i+1}\n{c}" for i, c in enumerate(section_contents)
+        )[:12000]
+        research_str = content_source
+    else:
+        research_str = json.dumps(research_data, ensure_ascii=False)[:8000]
     slide_count_hint = intake.get("slide_count", "15-20")
 
     # Load full 981-line example as few-shot reference
@@ -736,13 +743,16 @@ async def generate_slides_code(
     research_data: dict,
     intake: dict,
     api_key: str,
+    section_contents: list[str] = None,
 ) -> str:
     """Generate full PptxGenJS JavaScript code (hybrid approach).
 
     Returns raw JavaScript code string that assembler/safe_runner will
     sanitize and execute.
+
+    section_contents: 섹션별 Writer 결과 — 있으면 research_data 대신 이것을 주입 (3배 밀도).
     """
-    prompt = build_codegen_prompt(slide_plan, research_data, intake)
+    prompt = build_codegen_prompt(slide_plan, research_data, intake, section_contents)
     raw = await call_openrouter(
         prompt=prompt,
         model=_CODEGEN_MODEL,
@@ -989,3 +999,404 @@ async def revise_slides_with_feedback(
         max_tokens=16000,
     )
     return extract_json(raw)
+
+
+# =============================================================================
+# PHASE 2.5: SECTION-BY-SECTION CONTENT WRITERS (biz-plan 방법론)
+# 각 섹션별 전문 Writer가 8K 토큰으로 깊이 있는 콘텐츠 생성
+# biz-plan의 write_market_analysis / write_target_customers 등 패턴
+# =============================================================================
+
+SYSTEM_PROMPT_SECTION_WRITER = """당신은 세계 최고 수준의 프레젠테이션 콘텐츠 작가입니다.
+McKinsey, BCG 보고서 수준의 밀도 높은 슬라이드 콘텐츠를 작성합니다.
+
+## 작성 원칙 (Perplexity Computer 수준)
+- 모든 문장에 **구체적 수치/출처** 포함
+- 추상적 설명 금지 — "시장이 성장하고 있다" → "시장은 2024년 $19.5B에서 2030년 $42.5B으로 CAGR 13.8% 성장 전망 (Statista, 2024)"
+- 각 슬라이드의 콘텐츠는 **복사-붙여넣기** 가능한 수준으로 완성
+- 한국어로 작성, 고유명사/금액/단위는 원문 유지
+
+## 절대 금지
+1. 빈 플레이스홀더 (XXX, TODO, 입력해) 금지
+2. 데이터 없이 "~할 것으로 예상" 같은 막연한 문장 금지
+3. 동일 데이터 중복 사용 금지 — 각 슬라이드마다 다른 데이터 포인트
+4. 축약/요약 금지 — 데이터가 있으면 전부 활용"""
+
+
+async def write_topic_brief(intake: dict, research_data: dict, api_key: str) -> str:
+    """Phase 2.5-1: 주제 구체화 (biz-plan의 write_phase1 패턴).
+    주제를 프레젠테이션 관점에서 구체화하고, 핵심 메시지와 스토리라인을 정의."""
+
+    topic = intake.get("topic", "")
+    purpose = intake.get("purpose", "report")
+    audience = intake.get("audience", "")
+    uploaded = intake.get("uploaded_text", "")[:3000]
+
+    # 리서치 데이터에서 핵심 수치 추출
+    stats_preview = json.dumps(
+        {k: v for k, v in research_data.items()
+         if k not in ("_raw_excerpts", "_brave_snippets", "_stream_data", "sources")},
+        ensure_ascii=False,
+    )[:4000]
+
+    prompt = f"""다음 프레젠테이션 주제를 구체화하세요.
+
+주제: {topic}
+목적: {purpose}
+청중: {audience}
+업로드 자료: {uploaded[:1500] if uploaded else '없음'}
+
+리서치 데이터 미리보기:
+{stats_preview}
+
+다음을 작성하세요:
+
+### 1. 핵심 메시지 (Key Message)
+이 프레젠테이션이 전달해야 할 핵심 메시지 3개 (각 1-2문장, 수치 포함)
+
+### 2. 스토리라인 (Narrative Arc)
+| 섹션 | 제목 | 핵심 질문 | 슬라이드 수 |
+각 섹션이 답해야 할 질문과 예상 슬라이드 수
+
+### 3. 데이터 하이라이트
+리서치에서 발견된 가장 임팩트 있는 데이터 포인트 10개 (슬라이드에 반드시 활용)
+
+### 4. 차별화 포인트
+이 프레젠테이션만의 독특한 관점이나 인사이트"""
+
+    return await call_openrouter(
+        prompt=prompt,
+        model=_PLAN_MODEL,
+        system=SYSTEM_PROMPT_SECTION_WRITER,
+        api_key=api_key,
+        max_tokens=4000,
+    )
+
+
+async def write_section_content(
+    section_num: int,
+    section_title: str,
+    section_slides: list[dict],
+    research_data: dict,
+    topic_brief: str,
+    api_key: str,
+) -> str:
+    """Phase 2.5-2: 섹션별 콘텐츠 생성 (biz-plan의 write_market_analysis 패턴).
+    각 섹션의 4-5장 슬라이드에 대해 8K 토큰으로 깊이 있는 콘텐츠 생성.
+
+    Args:
+        section_num: 섹션 번호 (1, 2, 3, ...)
+        section_title: 섹션 제목
+        section_slides: 이 섹션에 포함될 슬라이드 정보 리스트
+        research_data: 전체 리서치 데이터
+        topic_brief: 주제 구체화 결과
+    """
+    # 리서치 데이터에서 이 섹션에 관련된 부분 추출
+    research_str = json.dumps(
+        {k: v for k, v in research_data.items()
+         if k not in ("_raw_excerpts", "_brave_snippets", "_stream_data")},
+        ensure_ascii=False,
+    )[:8000]
+
+    # 원본 기사 발췌 포함 (더 풍부한 데이터)
+    excerpts = research_data.get("_raw_excerpts", [])
+    excerpts_text = "\n\n---\n".join(excerpts[:4])[:3000]
+
+    slides_desc = "\n".join(
+        f"  슬라이드 {s.get('num', '?')}: {s.get('title', '제목 미정')} (레이아웃: {s.get('layout', 'auto')})"
+        for s in section_slides
+    )
+
+    prompt = f"""섹션 {section_num}: "{section_title}"
+
+이 섹션에 포함될 슬라이드:
+{slides_desc}
+
+## 주제 브리프
+{topic_brief[:2000]}
+
+## 리서치 데이터 (이 데이터의 수치를 반드시 슬라이드에 반영)
+{research_str}
+
+## 원본 기사 발췌 (추가 데이터 소스)
+{excerpts_text}
+
+## 작성 지시
+
+각 슬라이드에 대해 **완성된 콘텐츠**를 작성하세요:
+
+각 슬라이드마다:
+1. **제목** (20자 이내, 임팩트 있게)
+2. **부제목** (한 줄 맥락 설명)
+3. **핵심 내용** (5-7줄, 구체적 수치 포함 — 코드 생성 LLM이 그대로 복사할 수 있을 만큼 완성도 높게)
+   - KPI 슬라이드: "카드1: value=$10.6B, label=글로벌 시장규모, description=2026년 기준, subValue=CAGR 40.9%"
+   - 불릿 슬라이드: 각 불릿 2문장 이상, 수치 포함
+   - 차트 슬라이드: "labels=[2022,2024,2026,2028], values=[4.2,7.5,10.6,22.0], insight=아시아태평양이 최고 성장"
+4. **시각 요소 지시** (정확한 차트 타입, 데이터, 레이아웃)
+5. **출처** (URL 포함)
+6. **발표자 노트** (이 슬라이드에서 발표자가 말할 핵심 포인트 2-3문장)
+
+빈 칸 금지, 축약 금지. 모든 텍스트가 최종 슬라이드에 그대로 나와야 합니다."""
+
+    return await call_openrouter(
+        prompt=prompt,
+        model=_PLAN_MODEL,
+        system=SYSTEM_PROMPT_SECTION_WRITER,
+        api_key=api_key,
+        max_tokens=8000,
+    )
+
+
+async def write_all_sections(
+    slide_plan: str,
+    research_data: dict,
+    topic_brief: str,
+    api_key: str,
+) -> list[str]:
+    """Phase 2.5 전체: 슬라이드 플랜을 파싱하여 섹션별 병렬 Writer 실행.
+    biz-plan의 asyncio.gather(write_market, write_customers, ...) 패턴."""
+
+    # 슬라이드 플랜에서 섹션 추출
+    sections = _parse_sections_from_plan(slide_plan)
+
+    if not sections:
+        # 플랜 파싱 실패 시 전체를 1개 섹션으로
+        sections = [{"num": 1, "title": "전체", "slides": []}]
+
+    # 섹션별 병렬 실행 (biz-plan의 asyncio.gather 패턴)
+    tasks = [
+        write_section_content(
+            section_num=s["num"],
+            section_title=s["title"],
+            section_slides=s.get("slides", []),
+            research_data=research_data,
+            topic_brief=topic_brief,
+            api_key=api_key,
+        )
+        for s in sections
+    ]
+    results = await asyncio.gather(*tasks, return_exceptions=True)
+
+    section_contents = []
+    for i, result in enumerate(results):
+        if isinstance(result, Exception):
+            print(f"[writer] Section {i+1} failed: {result}")
+            section_contents.append(f"(섹션 {i+1} 생성 실패)")
+        else:
+            section_contents.append(result)
+
+    return section_contents
+
+
+def _parse_sections_from_plan(slide_plan: str) -> list[dict]:
+    """슬라이드 플랜 마크다운에서 섹션 구조를 추출."""
+    sections = []
+    current_section = None
+
+    for line in slide_plan.split("\n"):
+        # 섹션 디바이더 감지: "| 3 | 섹션 1 Header | 섹션 디바이더 |"
+        if "섹션 디바이더" in line or "sectionDivider" in line:
+            parts = [p.strip() for p in line.split("|") if p.strip()]
+            if len(parts) >= 2:
+                title = parts[1] if len(parts) > 1 else f"섹션 {len(sections)+1}"
+                if current_section:
+                    sections.append(current_section)
+                current_section = {
+                    "num": len(sections) + 1,
+                    "title": title,
+                    "slides": [],
+                }
+        elif current_section and line.strip().startswith("|"):
+            parts = [p.strip() for p in line.split("|") if p.strip()]
+            if len(parts) >= 3 and parts[0].isdigit():
+                current_section["slides"].append({
+                    "num": int(parts[0]),
+                    "title": parts[1],
+                    "layout": parts[2] if len(parts) > 2 else "auto",
+                })
+
+    if current_section:
+        sections.append(current_section)
+
+    return sections
+
+
+# =============================================================================
+# EXPORT: 마크다운 / JSON 내보내기
+# =============================================================================
+
+
+def export_research_data(research_data: dict) -> dict:
+    """산출물 ①: 리서치 데이터 (JSON).
+    4스트림 수집 결과를 깨끗하게 내보내기."""
+    clean = {
+        k: v for k, v in research_data.items()
+        if not k.startswith("_")
+    }
+    return clean
+
+
+def export_research_markdown(research_data: dict, topic: str) -> str:
+    """산출물 ①: 리서치 데이터 (마크다운 읽기 버전)."""
+    from datetime import datetime
+
+    sources = research_data.get("sources", {})
+    sources_md = "\n".join(f"- [{name}]({url})" for name, url in sources.items()) if sources else "- (출처 없음)"
+
+    sections = []
+    for key, value in research_data.items():
+        if key.startswith("_") or key == "sources":
+            continue
+        if isinstance(value, list):
+            items = "\n".join(
+                f"- {json.dumps(item, ensure_ascii=False)}" if isinstance(item, dict)
+                else f"- {item}"
+                for item in value
+            )
+            sections.append(f"### {key}\n\n{items}")
+        elif isinstance(value, dict):
+            items = "\n".join(f"- **{k}**: {v}" for k, v in value.items())
+            sections.append(f"### {key}\n\n{items}")
+
+    body = "\n\n".join(sections)
+
+    return f"""# {topic} — 리서치 데이터
+
+> 생성일: {datetime.now().strftime('%Y-%m-%d %H:%M')}
+
+{body}
+
+---
+
+## 출처
+
+{sources_md}
+"""
+
+
+def export_slide_guide(
+    intake: dict,
+    slide_plan: str,
+    section_contents: list[str],
+    topic_brief: str = "",
+) -> str:
+    """산출물 ②: 슬라이드 가이드 (마크다운).
+    섹션별 콘텐츠 브리프 + 슬라이드 시퀀스.
+    Gamma, SkyWalk, PowerPoint 등에서 활용 가능."""
+    from datetime import datetime
+
+    topic = intake.get("topic", "제목 없음")
+    purpose = intake.get("purpose", "report")
+    audience = intake.get("audience", "일반")
+    slide_count = intake.get("slide_count", "15-20")
+
+    sections_md = "\n\n---\n\n".join(
+        f"## 섹션 {i+1}\n\n{content}"
+        for i, content in enumerate(section_contents)
+    )
+
+    return f"""# {topic} — 슬라이드 가이드
+
+## 프레젠테이션 정보
+- **주제**: {topic}
+- **목적**: {purpose}
+- **청중**: {audience}
+- **슬라이드 수**: {slide_count}장
+- **생성일**: {datetime.now().strftime('%Y-%m-%d %H:%M')}
+
+---
+
+## 주제 브리프
+
+{topic_brief if topic_brief else '(주제 브리프 없음)'}
+
+---
+
+## 슬라이드 플랜
+
+{slide_plan}
+
+---
+
+## 섹션별 상세 콘텐츠
+
+{sections_md}
+
+---
+
+> Gamma, SkyWalk, PowerPoint 등 원하는 도구로 슬라이드를 제작하세요.
+"""
+
+
+def export_design_spec(intake: dict, slide_plan: str) -> dict:
+    """산출물 ③: 디자인 스펙 (JSON).
+    팔레트, 폰트, 레이아웃 패턴 + B바구니 해체 결과."""
+    import re
+
+    spec = {
+        "meta": {
+            "topic": intake.get("topic", ""),
+            "purpose": intake.get("purpose", "report"),
+            "generated_at": __import__("datetime").datetime.now().isoformat(),
+        },
+        "design_reference": intake.get("design_reference", {}),
+        "colors": {},
+        "fonts": {"heading": "Pretendard", "body": "Pretendard"},
+        "palette_rationale": "",
+        "layout_types_used": [],
+    }
+
+    # 슬라이드 플랜에서 Design System 파싱
+    # Primary Color, Secondary Color, Accent Color 등
+    color_patterns = {
+        "primary": r"Primary\s*(?:Color)?[:\s]+#?([A-Fa-f0-9]{6})",
+        "secondary": r"Secondary\s*(?:Color)?[:\s]+#?([A-Fa-f0-9]{6})",
+        "accent": r"Accent\s*(?:Color)?[:\s]+#?([A-Fa-f0-9]{6})",
+        "background": r"Background[:\s]+#?([A-Fa-f0-9]{6})",
+    }
+    for key, pattern in color_patterns.items():
+        match = re.search(pattern, slide_plan, re.IGNORECASE)
+        if match:
+            spec["colors"][key] = match.group(1)
+
+    # Palette Rationale 추출
+    rationale_match = re.search(
+        r"###?\s*Palette Rationale\s*\n(.*?)(?=\n###?\s|\n## |\Z)",
+        slide_plan, re.DOTALL,
+    )
+    if rationale_match:
+        spec["palette_rationale"] = rationale_match.group(1).strip()
+
+    # B바구니 해체 결과 통합
+    design_ref = intake.get("design_reference", {})
+    if design_ref:
+        spec["b_basket_extraction"] = {
+            "colors": design_ref.get("colors", {}),
+            "style": design_ref.get("style", ""),
+            "layout_patterns": design_ref.get("layout_patterns", ""),
+            "feel": design_ref.get("feel", ""),
+        }
+
+    return spec
+
+
+# Legacy wrappers for backward compatibility
+def export_as_markdown(intake, research_data, slide_plan, section_contents, topic_brief=""):
+    """Legacy: 전체 가이드라인 마크다운 (slide_guide와 동일)."""
+    return export_slide_guide(intake, slide_plan, section_contents, topic_brief)
+
+
+def export_as_json(intake, research_data, slide_plan, section_contents, topic_brief=""):
+    """Legacy: 전체 가이드라인 JSON (3개 산출물 통합)."""
+    return {
+        "research_data": export_research_data(research_data),
+        "slide_guide": {
+            "topic_brief": topic_brief,
+            "slide_plan": slide_plan,
+            "section_contents": section_contents,
+        },
+        "design_spec": export_design_spec(intake, slide_plan),
+    }
+
+
+import asyncio  # ensure available for write_all_sections

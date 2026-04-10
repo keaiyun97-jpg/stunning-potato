@@ -11,7 +11,13 @@ from dotenv import load_dotenv
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
-from app.writer import generate_slide_plan, generate_slides_json, fix_slides_json, analyze_design_reference
+from app.writer import (
+    generate_slide_plan, generate_slides_json, fix_slides_json,
+    analyze_design_reference, write_topic_brief, write_all_sections,
+    export_as_markdown, export_as_json,
+    export_research_data, export_research_markdown,
+    export_slide_guide, export_design_spec,
+)
 from app.research import run_research
 from app.file_parser import extract_text
 
@@ -190,6 +196,58 @@ async def download_thumbnail(job_id: str):
     if os.path.exists(path):
         return FileResponse(path, filename="thumbnails.jpg")
     return JSONResponse({"error": "File not found"}, status_code=404)
+
+
+@app.get("/api/download/{job_id}/research")
+async def download_research(job_id: str, fmt: str = "json"):
+    """산출물 ①: 리서치 데이터 다운로드 (json 또는 md)"""
+    job = jobs.get(job_id)
+    if not job:
+        return JSONResponse({"error": "Job not found"}, status_code=404)
+    ext = "md" if fmt == "md" else "json"
+    path = os.path.join(job["project_dir"], f"export-research.{ext}")
+    if os.path.exists(path):
+        media = "text/markdown" if ext == "md" else "application/json"
+        return FileResponse(path, filename=f"research-data.{ext}", media_type=media)
+    return JSONResponse({"error": "File not found"}, status_code=404)
+
+
+@app.get("/api/download/{job_id}/slide-guide")
+async def download_slide_guide(job_id: str):
+    """산출물 ②: 슬라이드 가이드 다운로드 (마크다운)"""
+    job = jobs.get(job_id)
+    if not job:
+        return JSONResponse({"error": "Job not found"}, status_code=404)
+    path = os.path.join(job["project_dir"], "export-slide-guide.md")
+    if os.path.exists(path):
+        return FileResponse(path, filename="slide-guide.md", media_type="text/markdown")
+    return JSONResponse({"error": "File not found"}, status_code=404)
+
+
+@app.get("/api/download/{job_id}/design-spec")
+async def download_design_spec(job_id: str):
+    """산출물 ③: 디자인 스펙 다운로드 (JSON)"""
+    job = jobs.get(job_id)
+    if not job:
+        return JSONResponse({"error": "Job not found"}, status_code=404)
+    path = os.path.join(job["project_dir"], "export-design-spec.json")
+    if os.path.exists(path):
+        return FileResponse(path, filename="design-spec.json", media_type="application/json")
+    return JSONResponse({"error": "File not found"}, status_code=404)
+
+
+@app.get("/api/preview/{job_id}")
+async def get_preview_data(job_id: str):
+    """HTML 프리뷰용 슬라이드 가이드라인 데이터 반환"""
+    job = jobs.get(job_id)
+    if not job:
+        return JSONResponse({"error": "Job not found"}, status_code=404)
+    json_path = os.path.join(job["project_dir"], "slide-guideline.json")
+    if not os.path.exists(json_path):
+        return JSONResponse({"error": "Guideline not generated yet"}, status_code=404)
+    with open(json_path, "r", encoding="utf-8") as f:
+        data = json.load(f)
+    return data
 
 
 @app.get("/api/files/{job_id}")
@@ -373,6 +431,58 @@ async def content_qa(pptx_path, intake):
         issues.append(f"슬라이드 수 부족: markitdown 출력에서 슬라이드 헤더 {len(slide_headers)}개 감지 (최소 10개 필요).")
 
     return {"passed": len(issues) == 0, "issues": issues}
+
+
+async def section_content_qa(section_contents: list[str], slide_plan: str) -> dict:
+    """섹션별 콘텐츠 밀도 QA — 섹션 Writer 결과물 검증.
+    biz-plan의 각 Writer가 8K 토큰을 채우는지 확인하는 것과 같은 역할."""
+    issues = []
+
+    if not section_contents:
+        issues.append("섹션 콘텐츠 없음 — write_all_sections 실패")
+        return {"passed": False, "issues": issues, "stats": {}}
+
+    total_chars = sum(len(c) for c in section_contents)
+    avg_chars = total_chars // max(len(section_contents), 1)
+
+    # 전체 밀도 체크
+    if total_chars < 3000:
+        issues.append(f"전체 콘텐츠 부족: {total_chars}자 (최소 3000자 필요)")
+    if avg_chars < 800:
+        issues.append(f"섹션 평균 밀도 부족: {avg_chars}자/섹션 (최소 800자 필요)")
+
+    # 섹션별 체크
+    for i, content in enumerate(section_contents):
+        sec_len = len(content)
+        if sec_len < 500:
+            issues.append(f"섹션 {i+1} 빈약: {sec_len}자 (최소 500자)")
+
+        # 수치 포함 여부
+        import re
+        numbers = re.findall(r'\d+[\.,]?\d*[%$조억만원B]', content)
+        if len(numbers) < 3:
+            issues.append(f"섹션 {i+1} 수치 부족: {len(numbers)}개 (최소 3개)")
+
+        # 실패 마커 체크
+        if "(생성 실패)" in content or "(섹션" in content and "실패)" in content:
+            issues.append(f"섹션 {i+1} 생성 실패")
+
+    # 슬라이드 플랜과 교차 검증 — 플랜에 있는 섹션 수와 콘텐츠 수 비교
+    plan_sections = slide_plan.count("섹션 디바이더") + slide_plan.count("sectionDivider")
+    if plan_sections > 0 and len(section_contents) < plan_sections:
+        issues.append(f"플랜 섹션({plan_sections})보다 콘텐츠 섹션({len(section_contents)})이 적음")
+
+    stats = {
+        "section_count": len(section_contents),
+        "total_chars": total_chars,
+        "avg_chars_per_section": avg_chars,
+        "sections": [
+            {"num": i+1, "chars": len(c), "numbers": len(re.findall(r'\d+[\.,]?\d*[%$조억만원B]', c))}
+            for i, c in enumerate(section_contents)
+        ],
+    }
+
+    return {"passed": len(issues) == 0, "issues": issues, "stats": stats}
 
 
 # =============================================================================
@@ -944,6 +1054,7 @@ async def generate_via_code_with_retry(
     intake: dict,
     api_key: str,
     project_dir: str,
+    section_contents: list[str] = None,
 ) -> dict:
     """Phase 4 hybrid code path: LLM generates full JS, safe_runner executes.
 
@@ -960,11 +1071,11 @@ async def generate_via_code_with_retry(
         print(f"[generate_code] Attempt {attempt}/{max_attempts}")
         try:
             if attempt == 1:
-                js_code = await generate_slides_code(slide_plan, research_data, intake, api_key)
+                js_code = await generate_slides_code(slide_plan, research_data, intake, api_key, section_contents)
             else:
                 # Re-generate from scratch with error context rather than fix
                 # (safer than trying to patch broken code)
-                js_code = await generate_slides_code(slide_plan, research_data, intake, api_key)
+                js_code = await generate_slides_code(slide_plan, research_data, intake, api_key, section_contents)
         except Exception as e:
             last_error = f"LLM codegen error: {e}"
             print(f"[generate_code] {last_error[:200]}")
@@ -1127,17 +1238,67 @@ async def run_pipeline(job_id: str, intake: dict, api_key: str):
         slide_plan = await generate_slide_plan(intake, research_data, api_key)
         _save(project_dir, "03-slide-plan.md", slide_plan)
 
-        job["progress"] = 50
+        job["progress"] = 45
         job["results"]["design"] = "완료"
 
-        # ── Phase 4 (50→80%): GENERATE via code-path (Phase 4 hybrid) ─
-        job["phase"] = "Phase 4: PPTX 생성 (하이브리드 코드)"
-        job["progress"] = 55
+        # ── Phase 2.5 (45→65%): SECTION WRITING (biz-plan 방법론) ────
+        job["phase"] = "Phase 2.5: 주제 구체화"
+        job["progress"] = 46
+
+        topic_brief = await write_topic_brief(intake, research_data, api_key)
+        _save(project_dir, "02b-topic-brief.md", topic_brief)
+        job["progress"] = 50
+
+        job["phase"] = "Phase 2.5: 섹션별 콘텐츠 생성"
+        section_contents = await write_all_sections(
+            slide_plan, research_data, topic_brief, api_key,
+        )
+        for i, content in enumerate(section_contents):
+            _save(project_dir, f"03b-section-{i+1}.md", content)
+
+        job["progress"] = 60
+        job["results"]["sections"] = f"완료 ({len(section_contents)}개 섹션)"
+
+        # Save Phase 1 산출물 3개
+        # ① 리서치 데이터
+        _save_json(project_dir, "export-research.json", export_research_data(research_data))
+        _save(project_dir, "export-research.md", export_research_markdown(research_data, intake.get("topic", "")))
+
+        # ② 슬라이드 가이드
+        _save(project_dir, "export-slide-guide.md", export_slide_guide(
+            intake, slide_plan, section_contents, topic_brief,
+        ))
+
+        # ③ 디자인 스펙
+        _save_json(project_dir, "export-design-spec.json", export_design_spec(intake, slide_plan))
+
+        # 통합 JSON (legacy + preview용)
+        _save_json(project_dir, "slide-guideline.json", export_as_json(
+            intake, research_data, slide_plan, section_contents, topic_brief,
+        ))
+
+        # 섹션 콘텐츠 QA
+        sec_qa = await section_content_qa(section_contents, slide_plan)
+        _save_json(project_dir, "section_qa.json", sec_qa)
+        if not sec_qa["passed"]:
+            print(f"[section_qa] Issues: {sec_qa['issues']}")
+        job["results"]["section_qa"] = (
+            f"통과 ({sec_qa['stats'].get('total_chars', 0)}자, {sec_qa['stats'].get('section_count', 0)}섹션)"
+            if sec_qa["passed"]
+            else f"이슈: {sec_qa['issues'][:2]}"
+        )
+
+        job["progress"] = 65
+        job["results"]["exports"] = "3개 산출물 생성 완료"
+
+        # ── Phase 4 (65→80%): GENERATE via code-path (Phase 4 hybrid) ─
+        job["phase"] = "Phase 4: PPTX 생성"
+        job["progress"] = 66
 
         # NEW: Hybrid code path — LLM generates full PptxGenJS code,
         # safe_runner sanitizes + executes with per-slide error isolation.
         gen_result = await generate_via_code_with_retry(
-            slide_plan, research_data, intake, api_key, project_dir,
+            slide_plan, research_data, intake, api_key, project_dir, section_contents,
         )
 
         if not gen_result.get("success"):

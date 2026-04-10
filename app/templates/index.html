@@ -80,7 +80,7 @@
 <body>
     <div class="header">
         <h1>슬라이드 자동 생성기</h1>
-        <p>주제만 입력하면 AI가 리서치 + 슬라이드 설계 + PPTX 완성</p>
+        <p>주제만 입력하면 AI가 리서치 + 콘텐츠 생성 + 슬라이드 가이드라인 완성 · PPTX / 마크다운 / JSON 내보내기</p>
     </div>
 
     <div class="container">
@@ -182,13 +182,13 @@
             <div class="progress-pct" id="progressPct">0%</div>
             <div class="progress-bar"><div class="progress-fill" id="progressFill"></div></div>
             <ul class="steps" id="stepList">
-                <li id="step-intake" class="pending"><span class="icon">1</span><div>인테이크 분석<div class="detail">주제 · 목적 · 파일 파싱</div></div></li>
-                <li id="step-research" class="pending"><span class="icon">2</span><div>AI 리서치<div class="detail">Brave Search · Firecrawl 본문 추출 · 데이터 구조화</div></div></li>
+                <li id="step-intake" class="pending"><span class="icon">1</span><div>인테이크 분석<div class="detail">주제 · 목적 · 파일 파싱 · B바구니 해체</div></div></li>
+                <li id="step-research" class="pending"><span class="icon">2</span><div>4스트림 리서치<div class="detail">시장통계 · 트렌드 · 사례 · 심층데이터 · 공공기관/보고서</div></div></li>
                 <li id="step-design" class="pending"><span class="icon">3</span><div>슬라이드 설계<div class="detail">구조 기획 · 디자인 시스템 · 레이아웃 배치</div></div></li>
-                <li id="step-generate" class="pending"><span class="icon">4</span><div>PPTX 생성<div class="detail">JSON 구조화 · 컴포넌트 렌더링 · 검증</div></div></li>
-                <li id="step-qa" class="pending"><span class="icon">5</span><div>품질 검증<div class="detail">콘텐츠 QA · 키워드 일치 · 유효성 검사</div></div></li>
-                <li id="step-visual" class="pending"><span class="icon">6</span><div>시각 QA<div class="detail">슬라이드 이미지 AI 평가 · 레이아웃 · 가독성</div></div></li>
-                <li id="step-output" class="pending"><span class="icon">7</span><div>출력 완료<div class="detail">PDF 변환 · 썸네일 생성</div></div></li>
+                <li id="step-sections" class="pending"><span class="icon">4</span><div>섹션별 콘텐츠 생성<div class="detail">주제 구체화 · 섹션별 전문 Writer · 8K 토큰/섹션</div></div></li>
+                <li id="step-generate" class="pending"><span class="icon">5</span><div>PPTX 생성<div class="detail">PptxGenJS 코드 생성 · 실행 · 검증</div></div></li>
+                <li id="step-qa" class="pending"><span class="icon">6</span><div>품질 검증<div class="detail">콘텐츠 QA · 시각 QA · Fix Loop</div></div></li>
+                <li id="step-output" class="pending"><span class="icon">7</span><div>출력 완료<div class="detail">3개 산출물 + PPTX + PDF + 썸네일</div></div></li>
             </ul>
             <div class="elapsed" id="elapsed"></div>
         </div>
@@ -205,8 +205,16 @@
             <h2>프레젠테이션 완성!</h2>
             <p style="margin-bottom: 16px;" id="resultSummary"></p>
 
+            <div style="margin-bottom:8px;font-size:13px;font-weight:600;color:#01696F;">Phase 1 산출물 — 가이드라인</div>
             <div style="margin-bottom: 20px;">
-                <a class="download-btn" id="downloadPptx" href="#">PPTX 다운로드</a>
+                <a class="download-btn" id="downloadSlideGuide" href="#" style="background:#01696F;">📄 슬라이드 가이드 (MD)</a>
+                <a class="download-btn" id="downloadResearch" href="#" style="background:#2C6E49;">📊 리서치 데이터 (JSON)</a>
+                <a class="download-btn" id="downloadDesignSpec" href="#" style="background:#7B2D8B;">🎨 디자인 스펙 (JSON)</a>
+            </div>
+
+            <div style="margin-bottom:8px;font-size:13px;font-weight:600;color:#01696F;">Phase 2 산출물 — 파일 생성</div>
+            <div style="margin-bottom: 20px;">
+                <a class="download-btn" id="downloadPptx" href="#">📎 PPTX 다운로드</a>
                 <a class="download-btn" id="downloadPdf" href="#" style="background:#2C3E50;display:none;">PDF 다운로드</a>
                 <a class="download-btn" id="downloadThumbnail" href="#" style="background:#7F8C8D;display:none;">썸네일</a>
             </div>
@@ -278,17 +286,17 @@
             return { getFiles: () => files };
         })();
 
-        const STEP_ORDER = ['intake', 'research', 'design', 'generate', 'qa', 'visual', 'output'];
+        const STEP_ORDER = ['intake', 'research', 'design', 'sections', 'generate', 'qa', 'output'];
         let currentStepIdx = -1, startTime = null, timerInterval = null;
 
         function updateSteps(progress, phase) {
             let targetStep;
             if (progress <= 5) targetStep = 'intake';
             else if (progress <= 30) targetStep = 'research';
-            else if (progress <= 50) targetStep = 'design';
+            else if (progress <= 45) targetStep = 'design';
+            else if (progress <= 65) targetStep = 'sections';
             else if (progress <= 80) targetStep = 'generate';
-            else if (progress <= 88) targetStep = 'qa';
-            else if (progress <= 94) targetStep = 'visual';
+            else if (progress <= 95) targetStep = 'qa';
             else targetStep = 'output';
 
             const targetIdx = STEP_ORDER.indexOf(targetStep);
@@ -353,6 +361,9 @@
                             const slideCount = formData.get('slide_count') || '';
                             document.getElementById('resultSummary').textContent = '프레젠테이션이 ' + Math.floor(sec/60) + '분 ' + (sec%60) + '초 만에 생성되었습니다.';
                             document.getElementById('downloadPptx').href = '/api/download/' + job_id + '/pptx';
+                            document.getElementById('downloadSlideGuide').href = '/api/download/' + job_id + '/slide-guide';
+                            document.getElementById('downloadResearch').href = '/api/download/' + job_id + '/research?fmt=json';
+                            document.getElementById('downloadDesignSpec').href = '/api/download/' + job_id + '/design-spec';
                             // PDF/썸네일은 성공 시에만 표시
                             const r = status.results || {};
                             if (r.pdf && !r.pdf.includes('실패')) {
@@ -367,8 +378,11 @@
                             fetch('/api/files/' + job_id).then(r => r.json()).then(data => {
                                 // 사용자에게 의미 있는 산출물만 표시
                                 const showFiles = {
+                                    '02b-topic-brief.md': '주제 브리프',
                                     '03-slide-plan.md': '슬라이드 설계서',
-                                    '02-research-data.json': '리서치 데이터',
+                                    '02-research-data.json': '리서치 원본 데이터',
+                                    'export-research.md': '리서치 보고서 (MD)',
+                                    'export-design-spec.json': '디자인 스펙',
                                 };
                                 const box = document.getElementById('intermediateFiles');
                                 box.innerHTML = '';
