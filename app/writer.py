@@ -18,6 +18,8 @@ from app.presets import (
 )
 
 _DEFAULT_MODEL = "anthropic/claude-sonnet-4"
+_PLAN_MODEL = "anthropic/claude-opus-4.6"  # strategic structure
+_CODEGEN_MODEL = "google/gemini-2.5-pro-preview-05-06"  # visual design strength
 _DEFAULT_MAX_TOKENS = 8000
 _OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 
@@ -210,10 +212,16 @@ def build_plan_prompt(intake: dict, research_data: dict) -> str:
 - Background: #XXXXXX
 - Font: Pretendard (heading), Pretendard (body)
 
-### Slide Sequence
-| # | 제목 | 레이아웃 | 핵심 내용 | 시각 요소 |
-|---|---|---|---|---|
-| 1 | ... | ... | ... | ... |
+### Slide Sequence (콘텐츠 브리프 수준 — 각 슬라이드가 코드 생성의 입력이 됨)
+| # | 제목 | 레이아웃 유형 | 핵심 내용 (5줄 이상, 수치 3개+) | 시각 요소 (구체적: "BAR 차트 3개 기관 비교" 등) | 데이터 포인트 (정확한 수치 나열) |
+|---|---|---|---|---|---|
+| 1 | ... | ... | ... | ... | ... |
+
+**Slide Sequence 작성 규칙:**
+- "핵심 내용" 열: 키워드가 아니라 **완성된 문장 5~7줄**. 이 텍스트가 슬라이드에 직접 들어감.
+- "시각 요소" 열: "차트", "도형" 같은 추상적 기술 금지. **"BAR 차트: 2022~2026 연도별 시장 규모"** 수준으로 구체적으로.
+- "데이터 포인트" 열: **정확한 수치를 리서치 데이터에서 인용**. 예: "$10.6B, CAGR 40.9%, 36% 점유율"
+- 빈 칸 금지 — 모든 셀에 내용이 있어야 함
 
 ## 사용 가능한 레이아웃 유형
 - KPI 카드: 수치/지표 강조
@@ -729,7 +737,7 @@ async def generate_slides_code(
     prompt = build_codegen_prompt(slide_plan, research_data, intake)
     raw = await call_openrouter(
         prompt=prompt,
-        model="anthropic/claude-opus-4.6",
+        model=_CODEGEN_MODEL,
         system=SYSTEM_PROMPT_JS_CODEGEN,
         api_key=api_key,
         max_tokens=16000,
@@ -820,7 +828,7 @@ async def revise_slides_code(
 
     raw = await call_openrouter(
         prompt=prompt,
-        model="anthropic/claude-opus-4.6",
+        model=_CODEGEN_MODEL,
         system=SYSTEM_PROMPT_JS_CODEGEN,
         api_key=api_key,
         max_tokens=16000,
@@ -853,10 +861,10 @@ async def generate_slide_plan(
     prompt = build_plan_prompt(intake, research_data)
     return await call_openrouter(
         prompt=prompt,
-        model="anthropic/claude-opus-4.6",
+        model=_PLAN_MODEL,
         system=SYSTEM_PROMPT_PLAN,
         api_key=api_key,
-        max_tokens=4000,
+        max_tokens=8000,  # 콘텐츠 브리프 수준이므로 넉넉하게
     )
 
 
