@@ -143,7 +143,7 @@ async def start_generation(
     if not api_key:
         return JSONResponse({"error": "API 키가 설정되지 않았습니다."}, status_code=400)
 
-    background_tasks.add_task(run_pipeline, job_id, intake, api_key)
+    background_tasks.add_task(run_phase1, job_id, intake, api_key)
 
     return {"job_id": job_id, "status": "started"}
 
@@ -232,6 +232,24 @@ async def download_design_spec(job_id: str):
     if os.path.exists(path):
         return FileResponse(path, filename="design-spec.md", media_type="text/markdown")
     return JSONResponse({"error": "File not found"}, status_code=404)
+
+
+@app.post("/api/start-phase2/{job_id}")
+async def start_phase2(job_id: str, background_tasks: BackgroundTasks):
+    """Phase 2 시작: PPTX 생성"""
+    job = jobs.get(job_id)
+    if not job:
+        return JSONResponse({"error": "Job not found"}, status_code=404)
+    if job["status"] != "phase1_complete":
+        return JSONResponse({"error": f"Phase 1이 완료되지 않았습니다 (현재: {job['status']})"}, status_code=400)
+    if not job.get("_phase2_data"):
+        return JSONResponse({"error": "Phase 2 데이터가 없습니다"}, status_code=400)
+
+    job["status"] = "running"
+    job["phase"] = "Phase 2 시작..."
+    background_tasks.add_task(run_phase2, job_id)
+
+    return {"job_id": job_id, "status": "phase2_started"}
 
 
 @app.get("/api/preview/{job_id}")
@@ -1146,8 +1164,8 @@ async def generate_with_retry(slide_plan, research_data, intake, api_key, projec
 # ---------------------------------------------------------------------------
 
 
-async def run_pipeline(job_id: str, intake: dict, api_key: str):
-    """전체 파이프라인 백그라운드 실행"""
+async def run_phase1(job_id: str, intake: dict, api_key: str):
+    """Phase 1 파이프라인: 인테이크 → 리서치 → 설계 → 섹션 콘텐츠 → 3개 산출물"""
     job = jobs[job_id]
     project_dir = job["project_dir"]
 
@@ -1288,20 +1306,51 @@ async def run_pipeline(job_id: str, intake: dict, api_key: str):
         job["progress"] = 65
         job["results"]["exports"] = "3개 산출물 생성 완료"
 
-        # ── Phase 4 (65→80%): GENERATE via code-path (Phase 4 hybrid) ─
-        job["phase"] = "Phase 4: PPTX 생성"
+        # Phase 1 완료 — 여기서 멈추고 사용자에게 산출물 보여줌
+        job["status"] = "phase1_complete"
+        job["phase"] = "Phase 1 완료 — 산출물 확인 후 PPTX 생성"
+        job["progress"] = 65
+
+        # Phase 2에서 필요한 데이터 저장
+        job["_phase2_data"] = {
+            "slide_plan": slide_plan,
+            "research_data": research_data,
+            "section_contents": section_contents,
+            "intake": intake,
+            "api_key": api_key,
+        }
+
+    except Exception as e:
+        job["status"] = "error"
+        job["phase"] = f"에러: {str(e)[:200]}"
+
+
+async def run_phase2(job_id: str):
+    """Phase 2 파이프라인: PPTX 생성 → QA → Visual QA Fix Loop → PDF/썸네일"""
+    job = jobs[job_id]
+    project_dir = job["project_dir"]
+    data = job.get("_phase2_data", {})
+
+    slide_plan = data["slide_plan"]
+    research_data = data["research_data"]
+    section_contents = data["section_contents"]
+    intake = data["intake"]
+    api_key = data["api_key"]
+
+    try:
+        job["status"] = "running"
+
+        # ── PPTX 생성 (65→80%) ─────────────────────────────────────
+        job["phase"] = "Phase 2: PPTX 생성"
         job["progress"] = 66
 
-        # NEW: Hybrid code path — LLM generates full PptxGenJS code,
-        # safe_runner sanitizes + executes with per-slide error isolation.
         gen_result = await generate_via_code_with_retry(
             slide_plan, research_data, intake, api_key, project_dir, section_contents,
         )
 
         if not gen_result.get("success"):
-            # Fallback to legacy JSON path if code path completely failed
             print(f"[pipeline] Code path failed, falling back to JSON path: {gen_result.get('error', '')[:200]}")
-            job["phase"] = "Phase 4: JSON fallback"
+            job["phase"] = "Phase 2: JSON fallback"
             gen_result = await generate_with_retry(
                 slide_plan, research_data, intake, api_key, project_dir,
             )
@@ -1311,8 +1360,8 @@ async def run_pipeline(job_id: str, intake: dict, api_key: str):
         fixes = gen_result.get("fixes", [])
         job["results"]["generate"] = f"완료 ({slides_created}장, sanitize: {len(fixes)}개 수정)"
 
-        # ── Phase 5 (85→95%): QA ────────────────────────────────────
-        job["phase"] = "Phase 5: 콘텐츠 QA"
+        # ── 콘텐츠 QA (80→88%) ─────────────────────────────────────
+        job["phase"] = "Phase 2: 콘텐츠 QA"
         job["progress"] = 85
 
         pptx_path = os.path.join(project_dir, "output.pptx")
@@ -1325,17 +1374,14 @@ async def run_pipeline(job_id: str, intake: dict, api_key: str):
 
         job["progress"] = 88
 
-        # ── Phase 5.5: Visual QA Fix Loop ───────────────────────
-        # Iteratively improve the deck using audit + visual QA feedback.
-        # Max 2 revision iterations after the initial generation.
-        job["phase"] = "Phase 5.5: 시각 QA 루프"
+        # ── 시각 QA Fix Loop (88→95%) ──────────────────────────────
+        job["phase"] = "Phase 2: 시각 QA 루프"
         job["progress"] = 90
 
         MAX_FIX_ITERATIONS = 2
         fix_history = []
         current_audit = {}
 
-        # Load audit.json from initial assembly
         initial_audit_path = os.path.join(project_dir, "audit.json")
         if os.path.exists(initial_audit_path):
             try:
@@ -1348,11 +1394,9 @@ async def run_pipeline(job_id: str, intake: dict, api_key: str):
             iter_label = f"iter_{iteration}"
             print(f"[fix_loop] ----- Iteration {iteration} -----")
 
-            # Run visual QA
             vqa_result = await visual_qa(pptx_path, project_dir, api_key)
             _save_json(project_dir, f"visual_qa_{iter_label}.json", vqa_result)
 
-            # Combined pass check: audit passed AND visual QA passed
             audit_passed = current_audit.get("passed", True)
             visual_passed = vqa_result.get("passed", True)
             overall_score = vqa_result.get("overall_score", 0)
@@ -1367,9 +1411,7 @@ async def run_pipeline(job_id: str, intake: dict, api_key: str):
             })
 
             print(f"[fix_loop] iter {iteration}: score={overall_score}, audit_pass={audit_passed}, visual_pass={visual_passed}")
-            print(f"[fix_loop] iter {iteration}: audit_issues={len(current_audit.get('issues', []))}, visual_issues={len(vqa_result.get('issues', []))}")
 
-            # If both pass or we've hit max iterations, stop
             if (audit_passed and visual_passed) or iteration >= MAX_FIX_ITERATIONS:
                 job["results"]["visual_qa"] = (
                     f"통과 (점수: {overall_score}, {iteration + 1}회차)"
@@ -1378,38 +1420,31 @@ async def run_pipeline(job_id: str, intake: dict, api_key: str):
                 )
                 break
 
-            # Early termination: if score didn't improve between iterations, stop
             if iteration >= 1 and len(fix_history) >= 2:
                 prev_score = fix_history[-2]["overall_score"]
-                curr_score = overall_score
-                if curr_score - prev_score < 0.3:
-                    print(f"[fix_loop] Score plateau ({prev_score} → {curr_score}), stopping early")
-                    job["results"]["visual_qa"] = f"미달 (점수 정체: {curr_score}, 조기 종료)"
+                if overall_score - prev_score < 0.3:
+                    print(f"[fix_loop] Score plateau ({prev_score} → {overall_score}), stopping early")
+                    job["results"]["visual_qa"] = f"미달 (점수 정체: {overall_score}, 조기 종료)"
                     break
 
-            # Otherwise, revise and re-run
             try:
                 print(f"[fix_loop] Revising create_slides.js with feedback...")
-                job["phase"] = f"Phase 5.5: 수정 반복 {iteration + 1}/{MAX_FIX_ITERATIONS}"
+                job["phase"] = f"Phase 2: 수정 반복 {iteration + 1}/{MAX_FIX_ITERATIONS}"
 
-                # Load current create_slides.js (code path)
                 code_path = os.path.join(project_dir, "create_slides.js")
                 if os.path.exists(code_path):
                     with open(code_path, "r", encoding="utf-8") as f:
                         current_code = f.read()
 
                     from app.writer import revise_slides_code
-                    # Collect failed slide numbers for targeted fix
                     failed_slides = list((vqa_result.get("per_slide_issues") or {}).keys())
                     revised_code = await revise_slides_code(
                         current_code, current_audit, vqa_result, failed_slides, api_key,
                     )
 
-                    # Save revised version
                     with open(os.path.join(project_dir, f"create_slides_iter_{iteration + 1}.js"), "w", encoding="utf-8") as f:
                         f.write(revised_code)
 
-                    # Re-run safe_runner
                     runner_result = await run_safe_runner(project_dir, revised_code)
                     if not runner_result.get("success"):
                         print(f"[fix_loop] Safe runner failed in iter {iteration}: {runner_result.get('error')}")
@@ -1418,10 +1453,7 @@ async def run_pipeline(job_id: str, intake: dict, api_key: str):
 
                     pptx_path = runner_result["pptx_path"]
                     current_audit = runner_result.get("audit", {})
-                    print(f"[fix_loop] iter {iteration + 1}: re-ran with {runner_result.get('slides_created', '?')} slides")
-
                 else:
-                    # Fallback: JSON path (legacy)
                     slides_json_path = os.path.join(project_dir, "slides.json")
                     if os.path.exists(slides_json_path):
                         with open(slides_json_path, "r", encoding="utf-8") as f:
@@ -1446,7 +1478,6 @@ async def run_pipeline(job_id: str, intake: dict, api_key: str):
                 job["results"]["visual_qa"] = f"미달 (수정 에러, 점수: {overall_score})"
                 break
 
-        # Save final fix loop history
         _save_json(project_dir, "fix_loop_history.json", {
             "iterations": fix_history,
             "max_iterations": MAX_FIX_ITERATIONS,
@@ -1455,8 +1486,8 @@ async def run_pipeline(job_id: str, intake: dict, api_key: str):
 
         job["progress"] = 95
 
-        # ── Phase 6 (95→100%): OUTPUT ───────────────────────────────
-        job["phase"] = "Phase 6: 출력 생성"
+        # ── 출력 생성 (95→100%) ─────────────────────────────────────
+        job["phase"] = "Phase 2: 출력 생성"
         job["progress"] = 96
 
         if os.path.exists(pptx_path):
@@ -1468,6 +1499,9 @@ async def run_pipeline(job_id: str, intake: dict, api_key: str):
         else:
             job["results"]["pdf"] = "PPTX 없음"
             job["results"]["thumbnail"] = "PPTX 없음"
+
+        # Phase 2 내부 데이터 정리
+        job.pop("_phase2_data", None)
 
         job["status"] = "completed"
         job["phase"] = "완료"

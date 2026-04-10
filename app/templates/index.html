@@ -200,21 +200,39 @@
             <button class="btn" style="margin-top:16px" onclick="location.reload()">다시 시도</button>
         </div>
 
-        <!-- 결과 -->
+        <!-- Phase 1 완료: 산출물 + Phase 2 트리거 -->
+        <div id="phase1Section" class="card" style="display:none">
+            <h2>1단계 완료 — 콘텐츠 가이드라인</h2>
+            <p style="margin-bottom:16px;color:#555;" id="phase1Summary"></p>
+
+            <div style="margin-bottom:8px;font-size:13px;font-weight:600;color:#01696F;">산출물 다운로드</div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:20px;">
+                <a class="download-btn" id="p1SlideGuide" href="#" style="background:#01696F;font-size:13px;padding:8px 14px;">📄 슬라이드 가이드 (MD)</a>
+                <a class="download-btn" id="p1Research" href="#" style="background:#2C6E49;font-size:13px;padding:8px 14px;">📊 리서치 데이터 (MD)</a>
+                <a class="download-btn" id="p1DesignSpec" href="#" style="background:#7B2D8B;font-size:13px;padding:8px 14px;">🎨 디자인 스펙 (MD)</a>
+            </div>
+
+            <div id="p1IntermediateFiles" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:20px;"></div>
+
+            <div style="background:#FFF8E1;border:1px solid #E0D5A8;border-radius:8px;padding:16px;margin-bottom:16px;">
+                <div style="font-weight:600;font-size:14px;color:#8B6914;margin-bottom:8px;">2단계: PPTX 렌더링</div>
+                <div style="font-size:13px;color:#666;margin-bottom:12px;">산출물을 확인한 후 PPTX를 생성하세요. Gamma, SkyWalk 등 외부 도구로도 활용 가능합니다.</div>
+                <button class="btn" id="phase2Btn" style="background:#01696F" onclick="startPhase2()">PPTX 생성하기</button>
+            </div>
+
+            <button class="btn" style="margin-top:8px;background:#7F8C8D" onclick="location.reload()">새 프레젠테이션 만들기</button>
+        </div>
+
+        <!-- Phase 2 완료: 최종 결과 -->
         <div id="resultSection" class="card result-section">
             <h2>프레젠테이션 완성!</h2>
             <p style="margin-bottom: 16px;" id="resultSummary"></p>
 
-            <div style="margin-bottom:8px;font-size:13px;font-weight:600;color:#01696F;">Phase 1 산출물 — 가이드라인</div>
-            <div style="margin-bottom: 20px;">
+            <div style="margin-bottom:20px;">
+                <a class="download-btn" id="downloadPptx" href="#">📎 PPTX 다운로드</a>
                 <a class="download-btn" id="downloadSlideGuide" href="#" style="background:#01696F;">📄 슬라이드 가이드 (MD)</a>
                 <a class="download-btn" id="downloadResearch" href="#" style="background:#2C6E49;">📊 리서치 데이터 (MD)</a>
                 <a class="download-btn" id="downloadDesignSpec" href="#" style="background:#7B2D8B;">🎨 디자인 스펙 (MD)</a>
-            </div>
-
-            <div style="margin-bottom:8px;font-size:13px;font-weight:600;color:#01696F;">Phase 2 산출물 — 파일 생성</div>
-            <div style="margin-bottom: 20px;">
-                <a class="download-btn" id="downloadPptx" href="#">📎 PPTX 다운로드</a>
                 <a class="download-btn" id="downloadPdf" href="#" style="background:#2C3E50;display:none;">PDF 다운로드</a>
                 <a class="download-btn" id="downloadThumbnail" href="#" style="background:#7F8C8D;display:none;">썸네일</a>
             </div>
@@ -341,77 +359,8 @@
                 }
                 const job_id = startData.job_id;
 
-                const poll = setInterval(async () => {
-                    const status = await fetch('/api/status/' + job_id).then(r => r.json());
-                    document.getElementById('progressPct').textContent = status.progress + '%';
-                    document.getElementById('progressFill').style.width = status.progress + '%';
-                    updateSteps(status.progress, status.phase);
-
-                    if (status.status === 'completed') {
-                        clearInterval(poll);
-                        clearInterval(timerInterval);
-                        STEP_ORDER.forEach(step => {
-                            const el = document.getElementById('step-' + step);
-                            if (el) { el.className = 'done'; el.querySelector('.icon').textContent = '✓'; }
-                        });
-                        setTimeout(() => {
-                            progressSection.style.display = 'none';
-                            resultSection.style.display = 'block';
-                            const sec = Math.floor((Date.now() - startTime) / 1000);
-                            const slideCount = formData.get('slide_count') || '';
-                            document.getElementById('resultSummary').textContent = '프레젠테이션이 ' + Math.floor(sec/60) + '분 ' + (sec%60) + '초 만에 생성되었습니다.';
-                            document.getElementById('downloadPptx').href = '/api/download/' + job_id + '/pptx';
-                            document.getElementById('downloadSlideGuide').href = '/api/download/' + job_id + '/slide-guide';
-                            document.getElementById('downloadResearch').href = '/api/download/' + job_id + '/research';
-                            document.getElementById('downloadDesignSpec').href = '/api/download/' + job_id + '/design-spec';
-                            // PDF/썸네일은 성공 시에만 표시
-                            const r = status.results || {};
-                            if (r.pdf && !r.pdf.includes('실패')) {
-                                document.getElementById('downloadPdf').href = '/api/download/' + job_id + '/pdf';
-                                document.getElementById('downloadPdf').style.display = 'inline-block';
-                            }
-                            if (r.thumbnail && !r.thumbnail.includes('실패')) {
-                                document.getElementById('downloadThumbnail').href = '/api/download/' + job_id + '/thumbnail';
-                                document.getElementById('downloadThumbnail').style.display = 'inline-block';
-                            }
-
-                            fetch('/api/files/' + job_id).then(r => r.json()).then(data => {
-                                // 사용자에게 의미 있는 산출물만 표시
-                                const showFiles = {
-                                    '02b-topic-brief.md': '주제 브리프',
-                                    '03-slide-plan.md': '슬라이드 설계서',
-                                    '02-research-data.json': '리서치 원본 데이터',
-                                    'export-research.md': '리서치 보고서 (MD)',
-                                    'export-design-spec.md': '디자인 스펙',
-                                };
-                                const box = document.getElementById('intermediateFiles');
-                                box.innerHTML = '';
-                                (data.files || []).forEach(f => {
-                                    const name = typeof f === 'string' ? f : f.name;
-                                    const label = showFiles[name];
-                                    if (!label) return;
-                                    const a = document.createElement('a');
-                                    a.href = '/api/download/' + job_id + '/file/' + name;
-                                    a.textContent = label;
-                                    a.className = 'output-file';
-                                    box.appendChild(a);
-                                });
-                            });
-                        }, 800);
-                    }
-
-                    if (status.status === 'error') {
-                        clearInterval(poll);
-                        clearInterval(timerInterval);
-                        if (currentStepIdx >= 0) {
-                            const el = document.getElementById('step-' + STEP_ORDER[currentStepIdx]);
-                            if (el) { el.className = 'error'; el.querySelector('.icon').textContent = '✗'; }
-                        }
-                        progressSection.style.display = 'none';
-                        errorSection.style.display = 'block';
-                        document.getElementById('errorMsg').textContent = status.error || status.phase || '알 수 없는 오류';
-                    }
-                }, 3000);
+                window._currentJobId = job_id;
+                pollJob(job_id);
             } catch (err) {
                 clearInterval(timerInterval);
                 progressSection.style.display = 'none';
@@ -419,6 +368,152 @@
                 document.getElementById('errorMsg').textContent = err.message;
             }
         });
+        const phase1Section = document.getElementById('phase1Section');
+
+        function pollJob(job_id) {
+            const poll = setInterval(async () => {
+                const status = await fetch('/api/status/' + job_id).then(r => r.json());
+                document.getElementById('progressPct').textContent = status.progress + '%';
+                document.getElementById('progressFill').style.width = status.progress + '%';
+                updateSteps(status.progress, status.phase);
+
+                // Phase 1 완료 — 멈추고 산출물 보여주기
+                if (status.status === 'phase1_complete') {
+                    clearInterval(poll);
+                    clearInterval(timerInterval);
+                    // 1~4단계 완료 표시
+                    ['intake','research','design','sections'].forEach(step => {
+                        const el = document.getElementById('step-' + step);
+                        if (el) { el.className = 'done'; el.querySelector('.icon').textContent = '✓'; }
+                    });
+                    setTimeout(() => {
+                        progressSection.style.display = 'none';
+                        phase1Section.style.display = 'block';
+                        const sec = Math.floor((Date.now() - startTime) / 1000);
+                        document.getElementById('phase1Summary').textContent = '콘텐츠 가이드라인이 ' + Math.floor(sec/60) + '분 ' + (sec%60) + '초 만에 생성되었습니다.';
+                        document.getElementById('p1SlideGuide').href = '/api/download/' + job_id + '/slide-guide';
+                        document.getElementById('p1Research').href = '/api/download/' + job_id + '/research';
+                        document.getElementById('p1DesignSpec').href = '/api/download/' + job_id + '/design-spec';
+                        // 중간 산출물
+                        fetch('/api/files/' + job_id).then(r => r.json()).then(data => {
+                            const showFiles = {
+                                '02b-topic-brief.md': '주제 브리프',
+                                '03-slide-plan.md': '슬라이드 설계서',
+                                'export-research.md': '리서치 보고서 (MD)',
+                                'export-design-spec.md': '디자인 스펙',
+                            };
+                            const box = document.getElementById('p1IntermediateFiles');
+                            box.innerHTML = '';
+                            (data.files || []).forEach(f => {
+                                const name = typeof f === 'string' ? f : f.name;
+                                const label = showFiles[name];
+                                if (!label) return;
+                                const a = document.createElement('a');
+                                a.href = '/api/download/' + job_id + '/file/' + name;
+                                a.textContent = label;
+                                a.className = 'output-file';
+                                box.appendChild(a);
+                            });
+                        });
+                    }, 500);
+                }
+
+                // Phase 2 완료
+                if (status.status === 'completed') {
+                    clearInterval(poll);
+                    clearInterval(timerInterval);
+                    STEP_ORDER.forEach(step => {
+                        const el = document.getElementById('step-' + step);
+                        if (el) { el.className = 'done'; el.querySelector('.icon').textContent = '✓'; }
+                    });
+                    setTimeout(() => {
+                        progressSection.style.display = 'none';
+                        phase1Section.style.display = 'none';
+                        resultSection.style.display = 'block';
+                        const sec = Math.floor((Date.now() - startTime) / 1000);
+                        document.getElementById('resultSummary').textContent = '프레젠테이션이 ' + Math.floor(sec/60) + '분 ' + (sec%60) + '초 만에 생성되었습니다.';
+                        document.getElementById('downloadPptx').href = '/api/download/' + job_id + '/pptx';
+                        document.getElementById('downloadSlideGuide').href = '/api/download/' + job_id + '/slide-guide';
+                        document.getElementById('downloadResearch').href = '/api/download/' + job_id + '/research';
+                        document.getElementById('downloadDesignSpec').href = '/api/download/' + job_id + '/design-spec';
+                        const r = status.results || {};
+                        if (r.pdf && !r.pdf.includes('실패')) {
+                            document.getElementById('downloadPdf').href = '/api/download/' + job_id + '/pdf';
+                            document.getElementById('downloadPdf').style.display = 'inline-block';
+                        }
+                        if (r.thumbnail && !r.thumbnail.includes('실패')) {
+                            document.getElementById('downloadThumbnail').href = '/api/download/' + job_id + '/thumbnail';
+                            document.getElementById('downloadThumbnail').style.display = 'inline-block';
+                        }
+                        fetch('/api/files/' + job_id).then(r => r.json()).then(data => {
+                            const showFiles = {
+                                '02b-topic-brief.md': '주제 브리프',
+                                '03-slide-plan.md': '슬라이드 설계서',
+                                'export-research.md': '리서치 보고서 (MD)',
+                                'export-design-spec.md': '디자인 스펙',
+                            };
+                            const box = document.getElementById('intermediateFiles');
+                            box.innerHTML = '';
+                            (data.files || []).forEach(f => {
+                                const name = typeof f === 'string' ? f : f.name;
+                                const label = showFiles[name];
+                                if (!label) return;
+                                const a = document.createElement('a');
+                                a.href = '/api/download/' + job_id + '/file/' + name;
+                                a.textContent = label;
+                                a.className = 'output-file';
+                                box.appendChild(a);
+                            });
+                        });
+                    }, 800);
+                }
+
+                if (status.status === 'error') {
+                    clearInterval(poll);
+                    clearInterval(timerInterval);
+                    if (currentStepIdx >= 0) {
+                        const el = document.getElementById('step-' + STEP_ORDER[currentStepIdx]);
+                        if (el) { el.className = 'error'; el.querySelector('.icon').textContent = '✗'; }
+                    }
+                    progressSection.style.display = 'none';
+                    errorSection.style.display = 'block';
+                    document.getElementById('errorMsg').textContent = status.error || status.phase || '알 수 없는 오류';
+                }
+            }, 3000);
+        }
+
+        async function startPhase2() {
+            const job_id = window._currentJobId;
+            if (!job_id) return;
+
+            document.getElementById('phase2Btn').disabled = true;
+            document.getElementById('phase2Btn').textContent = '생성 중...';
+
+            try {
+                const resp = await fetch('/api/start-phase2/' + job_id, { method: 'POST' });
+                const data = await resp.json();
+                if (data.error) {
+                    alert(data.error);
+                    document.getElementById('phase2Btn').disabled = false;
+                    document.getElementById('phase2Btn').textContent = 'PPTX 생성하기';
+                    return;
+                }
+                // Phase 2 진행 표시로 전환
+                phase1Section.style.display = 'none';
+                progressSection.style.display = 'block';
+                currentStepIdx = 3; // sections까지 완료
+                startTime = startTime || Date.now();
+                timerInterval = setInterval(() => {
+                    const sec = Math.floor((Date.now() - startTime) / 1000);
+                    document.getElementById('elapsed').textContent = '경과 시간: ' + Math.floor(sec/60) + '분 ' + (sec%60) + '초';
+                }, 1000);
+                pollJob(job_id);
+            } catch (err) {
+                alert('Phase 2 시작 실패: ' + err.message);
+                document.getElementById('phase2Btn').disabled = false;
+                document.getElementById('phase2Btn').textContent = 'PPTX 생성하기';
+            }
+        }
     </script>
 </body>
 </html>
