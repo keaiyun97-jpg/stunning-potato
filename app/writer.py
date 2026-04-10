@@ -19,7 +19,7 @@ from app.presets import (
 
 _DEFAULT_MODEL = "anthropic/claude-sonnet-4"
 _PLAN_MODEL = "anthropic/claude-opus-4.6"  # strategic structure
-_CODEGEN_MODEL = "google/gemini-2.5-pro-preview-05-06"  # visual design strength
+_CODEGEN_MODEL = "google/gemini-3-flash-preview"  # visual design + fast + cheap
 _DEFAULT_MAX_TOKENS = 8000
 _OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 
@@ -217,11 +217,14 @@ def build_plan_prompt(intake: dict, research_data: dict) -> str:
 |---|---|---|---|---|---|
 | 1 | ... | ... | ... | ... | ... |
 
-**Slide Sequence 작성 규칙:**
-- "핵심 내용" 열: 키워드가 아니라 **완성된 문장 5~7줄**. 이 텍스트가 슬라이드에 직접 들어감.
-- "시각 요소" 열: "차트", "도형" 같은 추상적 기술 금지. **"BAR 차트: 2022~2026 연도별 시장 규모"** 수준으로 구체적으로.
-- "데이터 포인트" 열: **정확한 수치를 리서치 데이터에서 인용**. 예: "$10.6B, CAGR 40.9%, 36% 점유율"
-- 빈 칸 금지 — 모든 셀에 내용이 있어야 함
+**Slide Sequence 작성 규칙 (★ 핵심 — 이것이 코드 생성의 유일한 입력):**
+- "핵심 내용" 열: **슬라이드에 들어갈 정확한 텍스트를 그대로 작성**. 코드 생성 LLM이 이 텍스트를 복사-붙여넣기 할 수 있도록.
+  - 카드 항목이면: "카드1: value=$10.6B, label=글로벌 시장규모, description=2026년 기준, subValue=CAGR 40.9%"
+  - 불릿이면: "• 생성형 AI가 교육 콘텐츠 제작 비용 80% 절감\n• 에이전틱 AI로 자율적 학습 경로 설계"
+  - 차트이면: "labels=[2022,2024,2026,2028,2030], values=[4,7.5,10.6,22,42.48]"
+- "시각 요소" 열: **정확한 PptxGenJS 지시**. "BAR 차트: labels=기관3개, datasets=[{name:'CAGR', values:[40.9,34.5,31.2]}]" 수준.
+- "데이터 포인트" 열: 코드에서 직접 사용할 **정확한 숫자/문자열** 나열
+- 빈 칸 금지, 축약 금지 — **모든 텍스트가 최종 슬라이드에 그대로 나와야 함**
 
 ## 사용 가능한 레이아웃 유형
 - KPI 카드: 수치/지표 강조
@@ -664,6 +667,11 @@ def build_codegen_prompt(slide_plan: str, research_data: dict, intake: dict) -> 
 - 클로징 슬라이드 (1장)
 
 ## 콘텐츠 밀도 (이보다 적으면 재생성) — ★ 가장 중요
+- **슬라이드 플랜의 모든 데이터를 코드에 반영하라. 축소/요약/압축 절대 금지.**
+  - 플랜에 "불릿 5개"가 있으면 코드에도 5개 전부 넣어라
+  - 플랜에 "차트 데이터 labels/values"가 있으면 그대로 addChart에 넣어라
+  - 플랜에 "카드 4개"가 있으면 4개 전부 구현하라
+  - 데이터를 빼거나 줄이는 것은 품질 저하이다
 - **빈 공간 30% 이상인 슬라이드 절대 금지** — 공간이 남으면 불릿/차트/카드를 추가로 채워라
 - KPI 카드: **반드시 3~4개**, value + label + description + subValue **전부** 채우기
 - 불릿 리스트: 좌우 각 **5~6개** (4개 미만 금지)
