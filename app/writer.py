@@ -1328,56 +1328,76 @@ def export_slide_guide(
 """
 
 
-def export_design_spec(intake: dict, slide_plan: str) -> dict:
-    """산출물 ③: 디자인 스펙 (JSON).
+def export_design_spec(intake: dict, slide_plan: str) -> str:
+    """산출물 ③: 디자인 스펙 (마크다운).
     팔레트, 폰트, 레이아웃 패턴 + B바구니 해체 결과."""
     import re
+    from datetime import datetime
 
-    spec = {
-        "meta": {
-            "topic": intake.get("topic", ""),
-            "purpose": intake.get("purpose", "report"),
-            "generated_at": __import__("datetime").datetime.now().isoformat(),
-        },
-        "design_reference": intake.get("design_reference", {}),
-        "colors": {},
-        "fonts": {"heading": "Pretendard", "body": "Pretendard"},
-        "palette_rationale": "",
-        "layout_types_used": [],
-    }
+    topic = intake.get("topic", "제목 없음")
+    purpose = intake.get("purpose", "report")
 
-    # 슬라이드 플랜에서 Design System 파싱
-    # Primary Color, Secondary Color, Accent Color 등
+    # 슬라이드 플랜에서 색상 파싱
+    colors = {}
     color_patterns = {
-        "primary": r"Primary\s*(?:Color)?[:\s]+#?([A-Fa-f0-9]{6})",
-        "secondary": r"Secondary\s*(?:Color)?[:\s]+#?([A-Fa-f0-9]{6})",
-        "accent": r"Accent\s*(?:Color)?[:\s]+#?([A-Fa-f0-9]{6})",
-        "background": r"Background[:\s]+#?([A-Fa-f0-9]{6})",
+        "Primary": r"Primary\s*(?:Color)?[:\s]+#?([A-Fa-f0-9]{6})",
+        "Secondary": r"Secondary\s*(?:Color)?[:\s]+#?([A-Fa-f0-9]{6})",
+        "Accent": r"Accent\s*(?:Color)?[:\s]+#?([A-Fa-f0-9]{6})",
+        "Background": r"Background[:\s]+#?([A-Fa-f0-9]{6})",
     }
-    for key, pattern in color_patterns.items():
+    for label, pattern in color_patterns.items():
         match = re.search(pattern, slide_plan, re.IGNORECASE)
         if match:
-            spec["colors"][key] = match.group(1)
+            colors[label] = match.group(1)
+
+    colors_md = "\n".join(f"- **{k}**: `#{v}`" for k, v in colors.items()) if colors else "- (플랜에서 색상을 추출하지 못함)"
 
     # Palette Rationale 추출
+    rationale = ""
     rationale_match = re.search(
         r"###?\s*Palette Rationale\s*\n(.*?)(?=\n###?\s|\n## |\Z)",
         slide_plan, re.DOTALL,
     )
     if rationale_match:
-        spec["palette_rationale"] = rationale_match.group(1).strip()
+        rationale = rationale_match.group(1).strip()
 
-    # B바구니 해체 결과 통합
+    # B바구니 해체 결과
     design_ref = intake.get("design_reference", {})
+    b_basket_md = ""
     if design_ref:
-        spec["b_basket_extraction"] = {
-            "colors": design_ref.get("colors", {}),
-            "style": design_ref.get("style", ""),
-            "layout_patterns": design_ref.get("layout_patterns", ""),
-            "feel": design_ref.get("feel", ""),
-        }
+        b_basket_md = f"""## B바구니 해체 결과 (디자인 참고 분석)
 
-    return spec
+- **스타일**: {design_ref.get('style', '없음')}
+- **분위기**: {design_ref.get('feel', '없음')}
+- **레이아웃 패턴**: {design_ref.get('layout_patterns', '없음')}
+- **추출 색상**: {json.dumps(design_ref.get('colors', {}), ensure_ascii=False)}
+"""
+
+    return f"""# {topic} — 디자인 스펙
+
+## 프레젠테이션 정보
+- **주제**: {topic}
+- **목적**: {purpose}
+- **생성일**: {datetime.now().strftime('%Y-%m-%d %H:%M')}
+
+---
+
+## 색상 팔레트
+
+{colors_md}
+
+{('### Palette Rationale' + chr(10) + chr(10) + rationale + chr(10)) if rationale else ''}
+
+## 타이포그래피
+
+- **Heading**: Pretendard
+- **Body**: Pretendard
+
+{b_basket_md}
+---
+
+> 이 스펙을 Figma, Canva, PowerPoint 등 디자인 도구에 적용하세요.
+"""
 
 
 # Legacy wrappers for backward compatibility
@@ -1395,7 +1415,7 @@ def export_as_json(intake, research_data, slide_plan, section_contents, topic_br
             "slide_plan": slide_plan,
             "section_contents": section_contents,
         },
-        "design_spec": export_design_spec(intake, slide_plan),
+        "design_spec_md": export_design_spec(intake, slide_plan),
     }
 
 

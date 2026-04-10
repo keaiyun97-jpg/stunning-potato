@@ -199,16 +199,14 @@ async def download_thumbnail(job_id: str):
 
 
 @app.get("/api/download/{job_id}/research")
-async def download_research(job_id: str, fmt: str = "json"):
-    """산출물 ①: 리서치 데이터 다운로드 (json 또는 md)"""
+async def download_research(job_id: str):
+    """산출물 ①: 리서치 데이터 다운로드 (마크다운)"""
     job = jobs.get(job_id)
     if not job:
         return JSONResponse({"error": "Job not found"}, status_code=404)
-    ext = "md" if fmt == "md" else "json"
-    path = os.path.join(job["project_dir"], f"export-research.{ext}")
+    path = os.path.join(job["project_dir"], "export-research.md")
     if os.path.exists(path):
-        media = "text/markdown" if ext == "md" else "application/json"
-        return FileResponse(path, filename=f"research-data.{ext}", media_type=media)
+        return FileResponse(path, filename="research-data.md", media_type="text/markdown")
     return JSONResponse({"error": "File not found"}, status_code=404)
 
 
@@ -226,13 +224,13 @@ async def download_slide_guide(job_id: str):
 
 @app.get("/api/download/{job_id}/design-spec")
 async def download_design_spec(job_id: str):
-    """산출물 ③: 디자인 스펙 다운로드 (JSON)"""
+    """산출물 ③: 디자인 스펙 다운로드 (마크다운)"""
     job = jobs.get(job_id)
     if not job:
         return JSONResponse({"error": "Job not found"}, status_code=404)
-    path = os.path.join(job["project_dir"], "export-design-spec.json")
+    path = os.path.join(job["project_dir"], "export-design-spec.md")
     if os.path.exists(path):
-        return FileResponse(path, filename="design-spec.json", media_type="application/json")
+        return FileResponse(path, filename="design-spec.md", media_type="text/markdown")
     return JSONResponse({"error": "File not found"}, status_code=404)
 
 
@@ -458,13 +456,12 @@ async def section_content_qa(section_contents: list[str], slide_plan: str) -> di
             issues.append(f"섹션 {i+1} 빈약: {sec_len}자 (최소 500자)")
 
         # 수치 포함 여부
-        import re
         numbers = re.findall(r'\d+[\.,]?\d*[%$조억만원B]', content)
         if len(numbers) < 3:
             issues.append(f"섹션 {i+1} 수치 부족: {len(numbers)}개 (최소 3개)")
 
         # 실패 마커 체크
-        if "(생성 실패)" in content or "(섹션" in content and "실패)" in content:
+        if "(생성 실패)" in content or ("(섹션" in content and "실패)" in content):
             issues.append(f"섹션 {i+1} 생성 실패")
 
     # 슬라이드 플랜과 교차 검증 — 플랜에 있는 섹션 수와 콘텐츠 수 비교
@@ -477,7 +474,7 @@ async def section_content_qa(section_contents: list[str], slide_plan: str) -> di
         "total_chars": total_chars,
         "avg_chars_per_section": avg_chars,
         "sections": [
-            {"num": i+1, "chars": len(c), "numbers": len(re.findall(r'\d+[\.,]?\d*[%$조억만원B]', c))}
+            {"num": i + 1, "chars": len(c), "numbers": len(re.findall(r'\d+[\.,]?\d*[%$조억만원B]', c))}
             for i, c in enumerate(section_contents)
         ],
     }
@@ -1168,10 +1165,10 @@ async def run_pipeline(job_id: str, intake: dict, api_key: str):
         reference_urls = [u.strip() for u in ref_str.split(",") if u.strip()] if ref_str else []
 
         # Extract reference URL contents
-        from app.research import extract_url_content
+        from app.research import firecrawl_scrape
         if reference_urls:
             url_contents = await asyncio.gather(
-                *[extract_url_content(url) for url in reference_urls],
+                *[firecrawl_scrape(url) for url in reference_urls],
                 return_exceptions=True,
             )
             for i, content in enumerate(url_contents):
@@ -1269,8 +1266,8 @@ async def run_pipeline(job_id: str, intake: dict, api_key: str):
             intake, slide_plan, section_contents, topic_brief,
         ))
 
-        # ③ 디자인 스펙
-        _save_json(project_dir, "export-design-spec.json", export_design_spec(intake, slide_plan))
+        # ③ 디자인 스펙 (마크다운)
+        _save(project_dir, "export-design-spec.md", export_design_spec(intake, slide_plan))
 
         # 통합 JSON (legacy + preview용)
         _save_json(project_dir, "slide-guideline.json", export_as_json(
