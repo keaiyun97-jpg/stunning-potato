@@ -222,7 +222,7 @@ def build_plan_prompt(intake: dict, research_data: dict) -> str:
   - 카드 항목이면: "카드1: value=$10.6B, label=글로벌 시장규모, description=2026년 기준, subValue=CAGR 40.9%"
   - 불릿이면: "• 생성형 AI가 교육 콘텐츠 제작 비용 80% 절감\n• 에이전틱 AI로 자율적 학습 경로 설계"
   - 차트이면: "labels=[2022,2024,2026,2028,2030], values=[4,7.5,10.6,22,42.48]"
-- "시각 요소" 열: **정확한 PptxGenJS 지시**. "BAR 차트: labels=기관3개, datasets=[{name:'CAGR', values:[40.9,34.5,31.2]}]" 수준.
+- "시각 요소" 열: **정확한 PptxGenJS 지시**. "BAR 차트: labels=기관3개, datasets=[{{name:'CAGR', values:[40.9,34.5,31.2]}}]" 수준.
 - "데이터 포인트" 열: 코드에서 직접 사용할 **정확한 숫자/문자열** 나열
 - 빈 칸 금지, 축약 금지 — **모든 텍스트가 최종 슬라이드에 그대로 나와야 함**
 
