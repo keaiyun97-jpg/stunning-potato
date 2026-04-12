@@ -738,6 +738,138 @@ def build_codegen_prompt(slide_plan: str, research_data: dict, intake: dict, sec
 **순수 JavaScript 코드만**. 설명/마크다운/코드펜스 없이. `node create_slides.js`로 즉시 실행 가능해야 한다."""
 
 
+def _build_boilerplate(intake: dict) -> str:
+    """Template-based boilerplate: require + deck + COLORS + FONTS + helpers.
+    No LLM needed — deterministic from theme/preset."""
+    theme = intake.get("theme", "")
+
+    # Resolve colors
+    colors = {
+        "primary": "1E293B", "secondary": "384455", "accent": "3B82F6",
+        "white": "FFFFFF", "bg": "F8FAFC", "textDark": "1E293B",
+        "textMid": "475569", "textLight": "94A3B8",
+        "chart1": "3B82F6", "chart2": "10B981", "chart3": "F59E0B",
+        "divider": "E2E8F0",
+    }
+    if theme in BUILTIN_PRESETS:
+        colors.update(BUILTIN_PRESETS[theme].get("COLORS", {}))
+    elif theme in COLOR_PALETTES:
+        p = COLOR_PALETTES[theme]
+        colors.update({"primary": p.get("primary", colors["primary"]),
+                       "secondary": p.get("secondary", colors["secondary"]),
+                       "accent": p.get("accent", colors["accent"])})
+
+    colors_js = ", ".join(f'{k}: "{v}"' for k, v in colors.items())
+
+    return f'''const pptxgen = require("pptxgenjs");
+const deck = new pptxgen();
+deck.layout = "LAYOUT_WIDE";
+
+const COLORS = {{ {colors_js} }};
+const FONTS = {{ heading: "Pretendard", body: "Pretendard" }};
+
+const cardStyle = (extra = {{}}) => ({{
+  fill: {{ color: COLORS.white }},
+  shadow: {{ type: "outer", color: "1E293B", blur: 6, offset: 2, angle: 150, opacity: 0.08 }},
+  rectRadius: 0.15, ...extra
+}});
+
+const sourceText = (sources) => {{
+  const parts = [{{ text: "Source: ", options: {{ fontSize: 7, color: COLORS.textLight, fontFace: FONTS.body }} }}];
+  sources.forEach((s, i) => {{
+    parts.push({{ text: s.name, options: {{ fontSize: 7, color: COLORS.textLight, fontFace: FONTS.body, hyperlink: {{ url: s.url }} }} }});
+    if (i < sources.length - 1) parts.push({{ text: ", ", options: {{ fontSize: 7, color: COLORS.textLight }} }});
+  }});
+  return parts;
+}};
+
+'''
+
+
+def _parse_slide_plan_into_batches(slide_plan: str, batch_size: int = 5) -> list[str]:
+    """슬라이드 플랜을 batch_size장씩 분할."""
+    lines = slide_plan.split("\n")
+    # Find slide entries (lines starting with | N |)
+    slide_entries = []
+    current_slide_lines = []
+    header_lines = []
+    in_slides = False
+
+    for line in lines:
+        parts = [p.strip() for p in line.split("|") if p.strip()]
+        if len(parts) >= 3 and parts[0].isdigit():
+            in_slides = True
+            if current_slide_lines:
+                slide_entries.append("\n".join(current_slide_lines))
+            current_slide_lines = [line]
+        elif in_slides and line.strip():
+            current_slide_lines.append(line)
+        elif not in_slides:
+            header_lines.append(line)
+
+    if current_slide_lines:
+        slide_entries.append("\n".join(current_slide_lines))
+
+    # Group into batches
+    header = "\n".join(header_lines)
+    batches = []
+    for i in range(0, len(slide_entries), batch_size):
+        batch = slide_entries[i:i + batch_size]
+        batch_text = header + "\n\n" + "\n".join(batch)
+        batches.append(batch_text)
+
+    return batches if batches else [slide_plan]
+
+
+_BATCH_SYSTEM = """당신은 PptxGenJS 전문가입니다. 주어진 슬라이드 플랜에 따라 IIFE 패턴의 JavaScript 코드를 생성합니다.
+
+규칙:
+1. 각 슬라이드는 (() => { const sl = deck.addSlide(); ... })(); 패턴
+2. COLORS, FONTS, cardStyle, sourceText는 이미 선언됨 — require/deck 생성 금지
+3. hex에 # 금지, 8자리 hex 금지, 옵션 객체 재사용 금지
+4. 모든 텍스트는 한국어. 리서치 데이터의 수치를 반드시 인용
+5. 슬라이드마다 시각 구성이 달라야 함 (카드/차트/테이블/불릿 등 혼합)
+6. 빈 공간 30% 이상 금지. KPI 3-4개, 불릿 5-6개, 차트 4+ 데이터포인트
+7. 순수 JavaScript만. 마크다운/설명/코드펜스 금지"""
+
+
+async def _generate_slide_batch(
+    batch_plan: str,
+    section_content: str,
+    example_snippet: str,
+    api_key: str,
+    batch_num: int,
+    total_batches: int,
+) -> str:
+    """슬라이드 5장 배치 생성."""
+    prompt = f"""## 배치 {batch_num}/{total_batches} 슬라이드 생성
+
+## 슬라이드 플랜 (이 배치만)
+{batch_plan}
+
+## 콘텐츠 (구체적 수치/통계 반드시 반영)
+{section_content[:4000]}
+
+## 참고 패턴 (이 수준으로 생성)
+```javascript
+{example_snippet}
+```
+
+## 출력
+위 플랜의 슬라이드들을 IIFE 패턴으로 생성하라.
+COLORS, FONTS, cardStyle, sourceText, deck은 이미 존재한다 — 선언하지 마라.
+순수 JavaScript만. 설명/코드펜스 없이."""
+
+    raw = await call_openrouter(
+        prompt=prompt,
+        model=_CODEGEN_MODEL,
+        system=_BATCH_SYSTEM,
+        api_key=api_key,
+        max_tokens=8000,
+    )
+    return extract_js_code(raw)
+
+
 async def generate_slides_code(
     slide_plan: str,
     research_data: dict,
@@ -745,22 +877,62 @@ async def generate_slides_code(
     api_key: str,
     section_contents: list[str] = None,
 ) -> str:
-    """Generate full PptxGenJS JavaScript code (hybrid approach).
+    """분할 생성: boilerplate(템플릿) + 슬라이드 배치(LLM) → 합치기.
 
-    Returns raw JavaScript code string that assembler/safe_runner will
-    sanitize and execute.
-
-    section_contents: 섹션별 Writer 결과 — 있으면 research_data 대신 이것을 주입 (3배 밀도).
+    각 배치는 ~10K 프롬프트 + 8K 출력으로, Syntax Error 발생 확률이 크게 감소.
     """
-    prompt = build_codegen_prompt(slide_plan, research_data, intake, section_contents)
-    raw = await call_openrouter(
-        prompt=prompt,
-        model=_CODEGEN_MODEL,
-        system=SYSTEM_PROMPT_JS_CODEGEN,
-        api_key=api_key,
-        max_tokens=16000,
-    )
-    return extract_js_code(raw)
+    # 1. Boilerplate (템플릿, LLM 불필요)
+    boilerplate = _build_boilerplate(intake)
+
+    # 2. 플랜을 5장씩 배치 분할
+    batches = _parse_slide_plan_into_batches(slide_plan, batch_size=5)
+    print(f"[codegen_split] {len(batches)} batches from slide plan")
+
+    # 3. 예제 코드 스니펫 (3K로 축소 — 핵심 패턴만)
+    example_snippet = JS_REFERENCE_HEADER[:3000]
+
+    # 4. 섹션 콘텐츠를 배치에 분배
+    content_per_batch = []
+    if section_contents:
+        # 섹션을 배치 수에 맞춰 분배
+        for i in range(len(batches)):
+            idx = min(i, len(section_contents) - 1)
+            content_per_batch.append(section_contents[idx])
+    else:
+        fallback = json.dumps(research_data, ensure_ascii=False)[:4000]
+        content_per_batch = [fallback] * len(batches)
+
+    # 5. 배치별 병렬 생성
+    tasks = [
+        _generate_slide_batch(
+            batch_plan=batches[i],
+            section_content=content_per_batch[i],
+            example_snippet=example_snippet,
+            api_key=api_key,
+            batch_num=i + 1,
+            total_batches=len(batches),
+        )
+        for i in range(len(batches))
+    ]
+    results = await asyncio.gather(*tasks, return_exceptions=True)
+
+    # 6. 합치기
+    slide_code_parts = []
+    for i, result in enumerate(results):
+        if isinstance(result, Exception):
+            print(f"[codegen_split] Batch {i+1} failed: {result}")
+            slide_code_parts.append(f"// Batch {i+1} failed: {str(result)[:100]}")
+        else:
+            slide_code_parts.append(f"// === Batch {i+1} ===\n{result}")
+
+    # 7. 최종 조합: boilerplate + slides + writeFile
+    final_code = boilerplate + "\n".join(slide_code_parts) + """
+
+// === SAVE ===
+(async () => { await deck.writeFile({ fileName: "output.pptx" }); })();
+"""
+    print(f"[codegen_split] Final code: {len(final_code)} bytes")
+    return final_code
 
 
 def extract_js_code(raw: str) -> str:
@@ -1330,27 +1502,52 @@ def export_slide_guide(
 
 def export_design_spec(intake: dict, slide_plan: str) -> str:
     """산출물 ③: 디자인 스펙 (마크다운).
-    팔레트, 폰트, 레이아웃 패턴 + B바구니 해체 결과."""
+    프리셋 색상 + 플랜 파싱 + B바구니 해체 결과."""
     import re
     from datetime import datetime
 
     topic = intake.get("topic", "제목 없음")
     purpose = intake.get("purpose", "report")
+    theme = intake.get("theme", "")
 
-    # 슬라이드 플랜에서 색상 파싱
-    colors = {}
+    # 1. 프리셋/팔레트에서 색상 가져오기 (확실한 소스)
+    preset_colors = {}
+    preset_name = ""
+    if theme in BUILTIN_PRESETS:
+        preset_colors = BUILTIN_PRESETS[theme].get("COLORS", {})
+        preset_name = theme
+    elif theme in COLOR_PALETTES:
+        preset_colors = COLOR_PALETTES[theme]
+        preset_name = theme
+
+    # 2. 슬라이드 플랜에서 추가 색상 파싱
+    plan_colors = {}
     color_patterns = {
-        "Primary": r"Primary\s*(?:Color)?[:\s]+#?([A-Fa-f0-9]{6})",
-        "Secondary": r"Secondary\s*(?:Color)?[:\s]+#?([A-Fa-f0-9]{6})",
-        "Accent": r"Accent\s*(?:Color)?[:\s]+#?([A-Fa-f0-9]{6})",
-        "Background": r"Background[:\s]+#?([A-Fa-f0-9]{6})",
+        "Primary": r"(?:Primary|primary)\s*(?:Color)?[:\s]+#?([A-Fa-f0-9]{6})",
+        "Secondary": r"(?:Secondary|secondary)\s*(?:Color)?[:\s]+#?([A-Fa-f0-9]{6})",
+        "Accent": r"(?:Accent|accent)\s*(?:Color)?[:\s]+#?([A-Fa-f0-9]{6})",
+        "Background": r"(?:Background|bg)[:\s]+#?([A-Fa-f0-9]{6})",
+        "TextDark": r"(?:textDark|Text Dark)[:\s]+#?([A-Fa-f0-9]{6})",
     }
     for label, pattern in color_patterns.items():
-        match = re.search(pattern, slide_plan, re.IGNORECASE)
+        match = re.search(pattern, slide_plan)
         if match:
-            colors[label] = match.group(1)
+            plan_colors[label] = match.group(1)
 
-    colors_md = "\n".join(f"- **{k}**: `#{v}`" for k, v in colors.items()) if colors else "- (플랜에서 색상을 추출하지 못함)"
+    # 3. 색상 마크다운 조합 (프리셋 우선, 플랜 보충)
+    colors_sections = []
+    if preset_colors:
+        colors_sections.append(f"### 적용 프리셋: `{preset_name}`\n")
+        for k, v in preset_colors.items():
+            colors_sections.append(f"- **{k}**: `#{v}`")
+    if plan_colors:
+        colors_sections.append(f"\n### 플랜에서 추출한 색상\n")
+        for k, v in plan_colors.items():
+            colors_sections.append(f"- **{k}**: `#{v}`")
+    if not preset_colors and not plan_colors:
+        colors_sections.append("- (색상 정보 없음 — 목적 기반 자동 선택됨)")
+
+    colors_md = "\n".join(colors_sections)
 
     # Palette Rationale 추출
     rationale = ""
@@ -1360,6 +1557,13 @@ def export_design_spec(intake: dict, slide_plan: str) -> str:
     )
     if rationale_match:
         rationale = rationale_match.group(1).strip()
+
+    # 레이아웃 패턴 추출 (플랜에서)
+    layout_types = re.findall(
+        r"(?:3col|2col|bento|hero|kpi|timeline|fullImage|quote|comparison|funnel|splitHero|iconGrid)",
+        slide_plan, re.IGNORECASE,
+    )
+    layout_md = ", ".join(sorted(set(layout_types))) if layout_types else "(플랜에서 레이아웃 미감지)"
 
     # B바구니 해체 결과
     design_ref = intake.get("design_reference", {})
@@ -1371,6 +1575,18 @@ def export_design_spec(intake: dict, slide_plan: str) -> str:
 - **분위기**: {design_ref.get('feel', '없음')}
 - **레이아웃 패턴**: {design_ref.get('layout_patterns', '없음')}
 - **추출 색상**: {json.dumps(design_ref.get('colors', {}), ensure_ascii=False)}
+"""
+
+    # 목적별 구조 힌트
+    purpose_info = PURPOSE_STRUCTURES.get(purpose, {})
+    purpose_md = ""
+    if purpose_info:
+        purpose_md = f"""## 목적별 가이드
+
+- **유형**: {purpose_info.get('label', '')}
+- **추천 구조**: {purpose_info.get('structure', '')}
+- **슬라이드 범위**: {purpose_info.get('slide_range', '')}장
+- **톤**: {purpose_info.get('tone', '')}
 """
 
     return f"""# {topic} — 디자인 스펙
@@ -1387,12 +1603,18 @@ def export_design_spec(intake: dict, slide_plan: str) -> str:
 {colors_md}
 
 {('### Palette Rationale' + chr(10) + chr(10) + rationale + chr(10)) if rationale else ''}
+---
 
 ## 타이포그래피
 
 - **Heading**: Pretendard
 - **Body**: Pretendard
 
+## 레이아웃 패턴
+
+- **사용된 레이아웃**: {layout_md}
+
+{purpose_md}
 {b_basket_md}
 ---
 
