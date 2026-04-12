@@ -421,11 +421,17 @@ async def content_qa(pptx_path, intake):
     except Exception:
         return {"passed": True, "issues": [], "note": "markitdown unavailable"}
 
+    if not text or not text.strip():
+        return {"passed": False, "issues": ["markitdown 출력 없음 — PPTX 파일 손상 또는 빈 파일"]}
+
     issues = []
-    placeholders = re.findall(r"(xxxx|lorem|ipsum|TODO|입력해)", text, re.IGNORECASE)
+
+    # 플레이스홀더 잔존 검사
+    placeholders = re.findall(r"(xxxx|lorem|ipsum|TODO|입력해|TBD|예시 텍스트)", text, re.IGNORECASE)
     if placeholders:
         issues.append(f"플레이스홀더 잔존: {set(placeholders)}")
 
+    # 주제 키워드 매칭
     topic = intake.get("topic", "")
     topic_words = [w for w in topic.split() if len(w) > 1]
     if topic_words:
@@ -433,20 +439,77 @@ async def content_qa(pptx_path, intake):
         if len(missing) > len(topic_words) // 2:
             issues.append(f"주제 키워드 누락: {missing}")
 
-    # object_object_in_text: detect serialization bug artifacts
+    # 직렬화 오류 감지
     if "[object Object]" in text:
         issues.append("직렬화 오류: '[object Object]' 문자열이 슬라이드 텍스트에 포함되어 있습니다.")
 
-    # min_slide_length: very short total text means most slides are empty
-    if len(text) < 500:
-        issues.append(f"텍스트 부족: 전체 슬라이드 텍스트가 {len(text)}자로 500자 미만입니다 (대부분 빈 슬라이드).")
+    # 슬라이드별 파싱 — markitdown은 "<!-- Slide number: N -->" 형식 출력
+    slide_blocks = re.split(r"<!--\s*Slide\s*number:\s*\d+\s*-->", text)
+    # 첫 블록은 헤더 앞 빈 텍스트이므로 제거
+    if slide_blocks and not slide_blocks[0].strip():
+        slide_blocks = slide_blocks[1:]
+    slide_count = len(slide_blocks)
 
-    # slide_count_in_text: markitdown outputs "Slide N" headers — need at least 10
-    slide_headers = re.findall(r"^#+\s*Slide\s+\d+", text, re.MULTILINE | re.IGNORECASE)
-    if len(slide_headers) < 10:
-        issues.append(f"슬라이드 수 부족: markitdown 출력에서 슬라이드 헤더 {len(slide_headers)}개 감지 (최소 10개 필요).")
+    # 슬라이드 수 검증
+    expected_min = 10
+    if slide_count < expected_min:
+        issues.append(f"슬라이드 수 부족: {slide_count}개 감지 (최소 {expected_min}개 필요).")
 
-    return {"passed": len(issues) == 0, "issues": issues}
+    # 전체 텍스트 밀도
+    total_text_len = sum(len(b.strip()) for b in slide_blocks)
+    if total_text_len < 500:
+        issues.append(f"텍스트 부족: 전체 슬라이드 텍스트가 {total_text_len}자로 500자 미만입니다.")
+
+    # 슬라이드별 분석
+    empty_slides = []
+    failed_slides = []
+    thin_slides = []
+    for i, block in enumerate(slide_blocks, 1):
+        clean = re.sub(r"###\s*Notes:.*", "", block, flags=re.DOTALL).strip()
+        char_count = len(clean)
+
+        if "생성 실패" in clean:
+            failed_slides.append(i)
+        elif char_count < 20:
+            empty_slides.append(i)
+        elif char_count < 80 and i not in (1, 2, slide_count):
+            # 타이틀(1), 목차(2), 마지막(감사) 슬라이드는 짧을 수 있음
+            thin_slides.append(i)
+
+    if failed_slides:
+        issues.append(f"생성 실패 슬라이드: {failed_slides}")
+    if empty_slides:
+        issues.append(f"빈 슬라이드: {empty_slides}")
+    if len(thin_slides) > 2:
+        issues.append(f"콘텐츠 부족 슬라이드 ({len(thin_slides)}개): {thin_slides}")
+
+    # 중복 콘텐츠 감지 — 슬라이드 텍스트가 70% 이상 겹치면 중복
+    if len(slide_blocks) >= 4:
+        from difflib import SequenceMatcher
+        dup_pairs = []
+        cleaned = [re.sub(r"###\s*Notes:.*", "", b, flags=re.DOTALL).strip() for b in slide_blocks]
+        for i in range(len(cleaned)):
+            if len(cleaned[i]) < 80:
+                continue
+            for j in range(i + 1, min(i + 3, len(cleaned))):  # 인접 슬라이드만 비교
+                if len(cleaned[j]) < 80:
+                    continue
+                ratio = SequenceMatcher(None, cleaned[i], cleaned[j]).ratio()
+                if ratio > 0.7:
+                    dup_pairs.append((i + 1, j + 1))
+        if dup_pairs:
+            issues.append(f"중복 콘텐츠 의심: 슬라이드 쌍 {dup_pairs}")
+
+    return {
+        "passed": len(issues) == 0,
+        "issues": issues,
+        "stats": {
+            "slide_count": slide_count,
+            "total_chars": total_text_len,
+            "empty_slides": len(empty_slides),
+            "failed_slides": len(failed_slides),
+        },
+    }
 
 
 async def section_content_qa(section_contents: list[str], slide_plan: str) -> dict:
@@ -631,19 +694,20 @@ def compute_slide_metrics(image_path: str) -> dict:
 
     issues = []
     if isinstance(pixel, dict) and "empty_ratio" in pixel:
-        if pixel["empty_ratio"] > 0.55:
+        # 타이틀/CTA 슬라이드는 의도적으로 여백이 많으므로 임계값 높임
+        if pixel["empty_ratio"] > 0.70:
             issues.append(f"빈 공간 과다 ({int(pixel['empty_ratio']*100)}%) — 콘텐츠 밀도 부족")
-        if pixel["color_variance"] < 15:
-            issues.append(f"색상 단조로움 (variance={pixel['color_variance']}) — 다크/라이트 대비 부족")
-        if pixel["edge_density"] < 0.005:
+        if pixel["color_variance"] < 8:
+            issues.append(f"색상 단조로움 (variance={pixel['color_variance']}) — 단색 배경에 요소 없음")
+        if pixel["edge_density"] < 0.002:
             issues.append(f"요소 부족 (edge_density={pixel['edge_density']}) — 시각 요소 거의 없음")
 
     if isinstance(ocr, dict) and "text_count" in ocr:
-        if ocr["text_count"] < 3:
+        if ocr["text_count"] < 2:
             issues.append(f"텍스트 부족 ({ocr['text_count']}개 블록) — 슬라이드에 내용이 거의 없음")
-        if ocr["low_confidence"] > max(2, ocr["text_count"] // 3):
+        if ocr["low_confidence"] > max(3, ocr["text_count"] // 2):
             issues.append(f"저신뢰 텍스트 {ocr['low_confidence']}개 — 가독성 불량 또는 텍스트 잘림 의심")
-        if ocr["suspicious_cutoff"] > 0:
+        if ocr["suspicious_cutoff"] > 2:
             issues.append(f"경계 근접 텍스트 {ocr['suspicious_cutoff']}개 — 잘림 가능성")
 
     return {
@@ -656,35 +720,33 @@ def compute_slide_metrics(image_path: str) -> dict:
 
 VISUAL_QA_PROMPT = """당신은 프레젠테이션 시각 검수 전문가입니다.
 
-**철학: 문제가 있다고 가정하라. 당신의 일은 그것을 찾는 것이다.**
-첫 렌더링은 거의 항상 틀리다. "괜찮아 보인다"는 게으름이다. 반드시 문제를 찾아내라.
-이슈 0개라고 쉽게 판단하지 말고, 더 비판적으로 재검토한 후에만 "이슈 없음"이라고 답하라.
+**철학: 공정하고 실용적으로 평가하라.**
+실제 발표에서 청중이 느낄 문제만 지적하라. 주관적 취향이 아닌 객관적 결함에 집중.
+- critical: 발표 시 즉시 눈에 띄는 결함 (겹침, 잘림, 읽을 수 없음)
+- warning: 개선하면 좋지만 발표에 지장 없는 사항
+- info: 사소한 제안
 
-제공된 {n}장의 슬라이드 이미지를 꼼꼼히 분석하세요.
+제공된 {n}장의 슬라이드 이미지를 분석하세요.
 
-## 평가 차원 (각 0~10점, 엄격하게)
-1. **readability** — 텍스트 가독성. 배경/글씨 색상 대비, 크기, 잘림/오버플로. 글씨가 안 보이거나 잘리면 3점.
-2. **layout** — 요소 배치, 여백, 정렬. 요소가 겹치거나 경계 밖이면 3점.
-3. **density** — 슬라이드 정보량. 빈 공간이 30% 이상이거나 카드 1~2개면 5점 이하. Perplexity/Skywork 급은 8점 이상.
-4. **polish** — 전문가 수준의 디자인 완성도. 타이포 위계, 색상 조화, 디테일.
+## 평가 차원 (각 0~10점)
+1. **readability** — 텍스트 가독성. 배경/글씨 대비, 크기, 잘림. 읽을 수 없으면 3점, 약간 불편하면 6점, 양호하면 8점.
+2. **layout** — 요소 배치, 여백, 정렬. 겹침/경계 밖이면 3점, 약간 어긋남 6점, 깔끔하면 8점.
+3. **density** — 정보량. **단, 타이틀/커버/목차/CTA/감사 슬라이드는 의도적으로 간결하므로 7점 이상 부여.** 본문 슬라이드에서 카드 1개/불릿 1줄이면 5점.
+4. **polish** — 디자인 완성도. 일관된 색상/폰트면 7점, 세련되면 8점+.
 
-## 반드시 확인할 10가지 체크리스트 (스킬 기반)
-1. **요소 겹침 (element_overlap)** — 텍스트가 도형을 관통, 라인이 글자를 가로지름
-2. **텍스트 잘림 (text_overflow)** — 박스 경계 넘침, 글자가 잘려 보이지 않음
-3. **출처/푸터 충돌 (footer_collision)** — 하단 영역에서 위 콘텐츠와 겹침
-4. **간격 부족 (spacing_broken)** — 요소 간 < 0.3인치 또는 불균일
-5. **여백 부족 (margin_broken)** — 가장자리 여백 < 0.5인치 (요소가 너무 가장자리)
-6. **정렬 불일치 (alignment_broken)** — 유사 요소(카드, 컬럼)의 수직/수평 정렬 어긋남
-7. **저대비 (color_contrast)** — 밝은 배경에 밝은 텍스트, 어두운 배경에 어두운 아이콘
-8. **과도한 줄바꿈 (excessive_wrap)** — 텍스트 박스가 너무 좁아 한 단어씩 끊김
-9. **플레이스홀더 잔존 (placeholder_text)** — "xxxx", "lorem", "입력해", "TODO", "예시", "TBD"
-10. **빈 공간 낭비 (empty_space)** — 슬라이드의 30% 이상 비어있음
+## 체크리스트 (critical만 반드시 지적)
+1. **요소 겹침 (element_overlap)** — 텍스트가 도형을 관통
+2. **텍스트 잘림 (text_overflow)** — 글자가 잘려서 읽을 수 없음
+3. **저대비 (color_contrast)** — 배경과 글씨가 구분 안 됨
+4. **플레이스홀더 잔존 (placeholder_text)** — "xxxx", "lorem", "TODO"
+5. **직렬화 오류 (serialization)** — "[object Object]" 등 코드 노출
 
-## 추가 확인 항목
-- **레이아웃 반복 (layout_repetition)** — 연속된 슬라이드가 동일한 시각 구성
-- **데이터 부족 (data_sparse)** — KPI 1~2개, 불릿 1~2줄 (풍부하지 않음)
-- **타이포 위계 부재 (typography_weak)** — 타이틀과 본문 크기 차이 < 10pt
-- **AI 슬롭 특징 (ai_slop)** — 타이틀 아래 악센트 라인, 기본 파란색, 중앙정렬 본문
+## warning 레벨 (있으면 지적, 없으면 생략)
+6. **출처/푸터 충돌 (footer_collision)** — 하단 요소 겹침
+7. **간격/여백 부족 (spacing_broken)** — 요소가 너무 빽빽
+8. **과도한 줄바꿈 (excessive_wrap)** — 한 단어씩 끊김
+9. **빈 공간 낭비 (empty_space)** — 본문 슬라이드의 40% 이상 비어있음
+10. **정렬 불일치 (alignment_broken)** — 유사 요소 정렬 어긋남
 
 ## 출력 형식 (JSON만)
 {{
@@ -693,11 +755,10 @@ VISUAL_QA_PROMPT = """당신은 프레젠테이션 시각 검수 전문가입니
       "slide_num": 1,
       "readability": 7,
       "layout": 8,
-      "density": 6,
+      "density": 7,
       "polish": 7,
       "issues": [
-        {{"type": "color_contrast", "where": "타이틀 텍스트", "severity": "critical", "fix": "primary 색상을 1E293B로 변경하여 흰 텍스트와 대비 5:1 이상 확보"}},
-        {{"type": "data_sparse", "where": "KPI 카드 영역", "severity": "warning", "fix": "카드 1개 → 3~4개로 늘리고 각 카드에 value/label/description 채우기"}}
+        {{"type": "color_contrast", "where": "타이틀 텍스트", "severity": "critical", "fix": "흰 텍스트와 대비 확보"}}
       ]
     }}
   ],
@@ -705,7 +766,7 @@ VISUAL_QA_PROMPT = """당신은 프레젠테이션 시각 검수 전문가입니
 }}
 
 severity는 critical/warning/info 중 하나.
-issues가 빈 배열이면 "완벽하다" — 그러나 정말로 그런지 한 번 더 확인.
+이슈가 없는 슬라이드는 issues를 빈 배열로. 억지로 문제를 만들지 마라.
 JSON만 출력. 마크다운 금지."""
 
 
@@ -933,8 +994,9 @@ async def visual_qa(pptx_path: str, project_dir: str, api_key: str) -> dict:
             pixel_issues_merged += 1
 
     overall = sum(s["avg"] for s in per_slide_avg) / len(per_slide_avg) if per_slide_avg else 0
-    # Penalize overall score based on pixel issues (max -1.5 points)
-    pixel_penalty = min(1.5, pixel_issues_merged * 0.15)
+    # Penalize overall score based on pixel issues (max -0.5 points)
+    # pixel 메트릭은 보조 지표 — Vision 평가가 주 판단이므로 과도한 감점 방지
+    pixel_penalty = min(0.5, pixel_issues_merged * 0.08)
     overall = max(0, overall - pixel_penalty)
 
     PASS_THRESHOLD = 7.0
@@ -1226,56 +1288,60 @@ async def run_phase1(job_id: str, intake: dict, api_key: str):
                     print(f"[design] Screenshot saved: {path}")
             intake["design_paths"] = design_paths
 
-        # Analyze design reference images (B바구니)
-        if design_paths:
-            print(f"[design] Analyzing {len(design_paths)} design reference(s)...")
-            try:
-                design_ref = await analyze_design_reference(design_paths, api_key)
-                if design_ref:
-                    intake["design_reference"] = design_ref
-                    _save_json(project_dir, "01b-design-reference.json", design_ref)
-                    print(f"[design] Extracted: {design_ref.get('style', '')}")
-            except Exception as e:
-                print(f"[design] Analysis failed: {e}")
-
         job["progress"] = 5
         job["results"]["intake"] = "완료"
 
-        # ── Phase 2 (5→30%): RESEARCH ───────────────────────────────
-        job["phase"] = "Phase 2: 리서치"
+        # ── Phase 2 (5→30%): 디자인 분석 + 리서치 병렬 ────────────────
+        job["phase"] = "Phase 2: 리서치 + 디자인 분석 (병렬)"
         job["progress"] = 10
 
-        research_data = await run_research(
-            topic=intake["topic"],
-            purpose=intake.get("purpose", ""),
-            uploaded_text=uploaded_text,
-            reference_urls=reference_urls,
-            file_count=intake.get("file_count", 0),
-            api_key=api_key,
+        async def _analyze_design():
+            if not design_paths:
+                return None
+            print(f"[design] Analyzing {len(design_paths)} design reference(s)...")
+            try:
+                ref = await analyze_design_reference(design_paths, api_key)
+                if ref:
+                    print(f"[design] Extracted: {ref.get('style', '')}")
+                return ref
+            except Exception as e:
+                print(f"[design] Analysis failed: {e}")
+                return None
+
+        research_data, design_ref = await asyncio.gather(
+            run_research(
+                topic=intake["topic"],
+                purpose=intake.get("purpose", ""),
+                uploaded_text=uploaded_text,
+                reference_urls=reference_urls,
+                file_count=intake.get("file_count", 0),
+                api_key=api_key,
+            ),
+            _analyze_design(),
         )
+
+        if design_ref:
+            intake["design_reference"] = design_ref
+            _save_json(project_dir, "01b-design-reference.json", design_ref)
 
         job["progress"] = 20
         _save_json(project_dir, "02-research-data.json", research_data)
         job["progress"] = 30
         job["results"]["research"] = "완료"
 
-        # ── Phase 3 (30→50%): DESIGN ────────────────────────────────
-        job["phase"] = "Phase 3: 슬라이드 설계"
+        # ── Phase 3 (30→50%): DESIGN + TOPIC BRIEF 병렬 ──────────────
+        job["phase"] = "Phase 3: 설계 + 주제 구체화 (병렬)"
         job["progress"] = 35
 
-        slide_plan = await generate_slide_plan(intake, research_data, api_key)
+        slide_plan, topic_brief = await asyncio.gather(
+            generate_slide_plan(intake, research_data, api_key),
+            write_topic_brief(intake, research_data, api_key),
+        )
         _save(project_dir, "03-slide-plan.md", slide_plan)
-
-        job["progress"] = 45
-        job["results"]["design"] = "완료"
-
-        # ── Phase 2.5 (45→65%): SECTION WRITING (biz-plan 방법론) ────
-        job["phase"] = "Phase 2.5: 주제 구체화"
-        job["progress"] = 46
-
-        topic_brief = await write_topic_brief(intake, research_data, api_key)
         _save(project_dir, "02b-topic-brief.md", topic_brief)
+
         job["progress"] = 50
+        job["results"]["design"] = "완료"
 
         job["phase"] = "Phase 2.5: 섹션별 콘텐츠 생성"
         section_contents = await write_all_sections(

@@ -17,8 +17,8 @@ from app.presets import (
     PURPOSE_STRUCTURES,
 )
 
-_DEFAULT_MODEL = "anthropic/claude-opus-4.6"
-_PLAN_MODEL = "anthropic/claude-opus-4.6"  # strategic structure
+_DEFAULT_MODEL = "anthropic/claude-sonnet-4-6"
+_PLAN_MODEL = "anthropic/claude-sonnet-4-6"  # 구조화 작업 — Sonnet이 빠르고 품질 충분
 _CODEGEN_MODEL = "anthropic/claude-sonnet-4-6"  # JS 코드 생성은 Sonnet이 빠르고 안정적
 _DEFAULT_MAX_TOKENS = 8000
 _OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
@@ -1057,7 +1057,7 @@ async def generate_slides_json(slide_plan: str, research_data: dict,
     """슬라이드 구조화 JSON을 생성하여 반환한다."""
     prompt = build_slides_json_prompt(slide_plan, research_data, intake)
     raw = await call_openrouter(
-        prompt, model="anthropic/claude-opus-4.6", system=SYSTEM_PROMPT_JSON,
+        prompt, model=_DEFAULT_MODEL, system=SYSTEM_PROMPT_JSON,
         api_key=api_key, max_tokens=16000
     )
     return extract_json(raw)
@@ -1159,7 +1159,7 @@ async def revise_slides_with_feedback(
 
     raw = await call_openrouter(
         prompt,
-        model="anthropic/claude-opus-4.6",
+        model=_DEFAULT_MODEL,
         system=SYSTEM_PROMPT_JSON,
         api_key=api_key,
         max_tokens=16000,
@@ -1355,34 +1355,125 @@ async def write_all_sections(
 
 
 def _parse_sections_from_plan(slide_plan: str) -> list[dict]:
-    """슬라이드 플랜 마크다운에서 섹션 구조를 추출."""
-    sections = []
-    current_section = None
+    """슬라이드 플랜 마크다운에서 섹션 구조를 추출.
+
+    Strategy:
+    1. 먼저 "섹션 디바이더" 행이 있으면 그 기준으로 분할 (기존 방식)
+    2. 없으면 마크다운 테이블에서 모든 슬라이드를 파싱 후 자동 그룹핑
+       - 커버/목차/CTA 등 특수 슬라이드는 별도 섹션으로 분리
+       - 나머지는 3-5장씩 균등 분할하여 섹션 생성
+    """
+    # Phase 1: 테이블에서 모든 슬라이드 행 파싱
+    all_slides = []
+    has_section_divider = False
 
     for line in slide_plan.split("\n"):
-        # 섹션 디바이더 감지: "| 3 | 섹션 1 Header | 섹션 디바이더 |"
         if "섹션 디바이더" in line or "sectionDivider" in line:
-            parts = [p.strip() for p in line.split("|") if p.strip()]
-            if len(parts) >= 2:
-                title = parts[1] if len(parts) > 1 else f"섹션 {len(sections)+1}"
-                if current_section:
-                    sections.append(current_section)
-                current_section = {
-                    "num": len(sections) + 1,
-                    "title": title,
-                    "slides": [],
-                }
-        elif current_section and line.strip().startswith("|"):
-            parts = [p.strip() for p in line.split("|") if p.strip()]
-            if len(parts) >= 3 and parts[0].isdigit():
-                current_section["slides"].append({
-                    "num": int(parts[0]),
-                    "title": parts[1],
-                    "layout": parts[2] if len(parts) > 2 else "auto",
-                })
+            has_section_divider = True
+            break
+        if not line.strip().startswith("|"):
+            continue
+        parts = [p.strip() for p in line.split("|") if p.strip()]
+        if len(parts) >= 3 and parts[0].isdigit():
+            all_slides.append({
+                "num": int(parts[0]),
+                "title": parts[1],
+                "layout": parts[2] if len(parts) > 2 else "auto",
+            })
 
-    if current_section:
-        sections.append(current_section)
+    # Phase 2A: 섹션 디바이더가 있으면 기존 로직
+    if has_section_divider:
+        sections = []
+        current_section = None
+        for line in slide_plan.split("\n"):
+            if "섹션 디바이더" in line or "sectionDivider" in line:
+                parts = [p.strip() for p in line.split("|") if p.strip()]
+                if len(parts) >= 2:
+                    title = parts[1] if len(parts) > 1 else f"섹션 {len(sections)+1}"
+                    if current_section:
+                        sections.append(current_section)
+                    current_section = {
+                        "num": len(sections) + 1,
+                        "title": title,
+                        "slides": [],
+                    }
+            elif current_section and line.strip().startswith("|"):
+                parts = [p.strip() for p in line.split("|") if p.strip()]
+                if len(parts) >= 3 and parts[0].isdigit():
+                    current_section["slides"].append({
+                        "num": int(parts[0]),
+                        "title": parts[1],
+                        "layout": parts[2] if len(parts) > 2 else "auto",
+                    })
+        if current_section:
+            sections.append(current_section)
+        if sections:
+            return sections
+
+    # Phase 2B: 섹션 디바이더 없음 — 자동 그룹핑
+    if not all_slides:
+        return []
+
+    # 특수 슬라이드 감지 키워드
+    _INTRO_KW = ("커버", "cover", "title slide", "타이틀")
+    _TOC_KW = ("목차", "table of contents", "toc", "agenda")
+    _OUTRO_KW = ("cta", "감사", "thank", "q&a", "마무리", "결론")
+
+    def _is_special(title_lower, layout_lower):
+        return (
+            any(k in title_lower or k in layout_lower for k in _INTRO_KW)
+            or any(k in title_lower or k in layout_lower for k in _TOC_KW)
+            or any(k in title_lower or k in layout_lower for k in _OUTRO_KW)
+        )
+
+    # 본문 슬라이드만 추출
+    body_slides = []
+    intro_slides = []
+    outro_slides = []
+
+    for s in all_slides:
+        tl = s["title"].lower()
+        ll = s["layout"].lower()
+        if any(k in tl or k in ll for k in _INTRO_KW + _TOC_KW):
+            intro_slides.append(s)
+        elif any(k in tl or k in ll for k in _OUTRO_KW):
+            outro_slides.append(s)
+        else:
+            body_slides.append(s)
+
+    sections = []
+
+    # 인트로 섹션
+    if intro_slides:
+        sections.append({
+            "num": len(sections) + 1,
+            "title": "도입",
+            "slides": intro_slides,
+        })
+
+    # 본문 자동 분할 — 3-5장씩
+    if body_slides:
+        target_size = 4  # 섹션당 목표 슬라이드 수
+        n_sections = max(1, round(len(body_slides) / target_size))
+        chunk_size = max(2, len(body_slides) // n_sections)
+
+        for i in range(0, len(body_slides), chunk_size):
+            chunk = body_slides[i:i + chunk_size]
+            # 섹션 제목은 첫 슬라이드 제목에서 추출
+            sec_title = chunk[0]["title"].split("—")[0].split(":")[0].split("–")[0].strip()
+            sections.append({
+                "num": len(sections) + 1,
+                "title": sec_title,
+                "slides": chunk,
+            })
+
+    # 아웃트로 섹션
+    if outro_slides:
+        sections.append({
+            "num": len(sections) + 1,
+            "title": "마무리",
+            "slides": outro_slides,
+        })
 
     return sections
 
