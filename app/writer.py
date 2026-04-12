@@ -923,10 +923,17 @@ async def generate_slides_code(
             print(f"[codegen_split] Batch {i+1} failed: {result}")
             slide_code_parts.append(f"// Batch {i+1} failed: {str(result)[:100]}")
         else:
-            slide_code_parts.append(f"\n;\n// === Batch {i+1} ===\n{result}")
+            # 배치 코드 후처리: 마크다운 잔여물 제거 + IIFE 종결 보장
+            clean = result.strip()
+            # require/deck 중복 선언 제거 (boilerplate에 이미 있음)
+            for remove_pattern in ['const pptxgen = require("pptxgenjs");', 'const deck = new pptxgen();', 'deck.layout = "LAYOUT_WIDE";']:
+                clean = clean.replace(remove_pattern, '')
+            # writeFile 중복 제거 (마지막에 한번만)
+            clean = re.sub(r'\(async\s*\(\)\s*=>\s*\{[^}]*writeFile[^}]*\}\s*\)\s*\(\s*\)\s*;?', '', clean)
+            slide_code_parts.append(f"\n// === Batch {i+1} ===\n{clean}\n")
 
-    # 7. 최종 조합: boilerplate + slides + writeFile (세미콜론으로 배치 분리)
-    final_code = boilerplate + "\n".join(slide_code_parts) + """
+    # 7. 최종 조합: boilerplate + slides + writeFile
+    final_code = boilerplate + "\n\n".join(slide_code_parts) + """
 
 // === SAVE ===
 (async () => { await deck.writeFile({ fileName: "output.pptx" }); })();
