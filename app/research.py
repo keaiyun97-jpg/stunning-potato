@@ -348,7 +348,7 @@ JSON만 출력하세요."""
 
     response = await call_openrouter(
         prompt=prompt,
-        model="anthropic/claude-opus-4.6",
+        model="anthropic/claude-sonnet-4-6",
         api_key=api_key,
         max_tokens=16000,
     )
