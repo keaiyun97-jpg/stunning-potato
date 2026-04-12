@@ -630,14 +630,8 @@ def build_codegen_prompt(slide_plan: str, research_data: dict, intake: dict, sec
             "위 색상/스타일을 COLORS에 반영하고, 레이아웃 특징을 시각에 적용하라.\n"
         )
 
-    # 섹션 콘텐츠가 있으면 우선 사용 (3배 밀도), 없으면 research_data fallback
-    if section_contents:
-        content_source = "\n\n---\n\n".join(
-            f"### 섹션 {i+1}\n{c}" for i, c in enumerate(section_contents)
-        )[:12000]
-        research_str = content_source
-    else:
-        research_str = json.dumps(research_data, ensure_ascii=False)[:8000]
+    # codegen에는 구조화된 research_data JSON만 주입 (한국어 자유형 텍스트 주입 시 Syntax Error 유발)
+    research_str = json.dumps(research_data, ensure_ascii=False)[:8000]
     slide_count_hint = intake.get("slide_count", "15-20")
 
     # Load full 981-line example as few-shot reference
@@ -891,16 +885,9 @@ async def generate_slides_code(
     # 3. 예제 코드 스니펫 (3K로 축소 — 핵심 패턴만)
     example_snippet = JS_REFERENCE_HEADER[:3000]
 
-    # 4. 섹션 콘텐츠를 배치에 분배
-    content_per_batch = []
-    if section_contents:
-        # 섹션을 배치 수에 맞춰 분배
-        for i in range(len(batches)):
-            idx = min(i, len(section_contents) - 1)
-            content_per_batch.append(section_contents[idx])
-    else:
-        fallback = json.dumps(research_data, ensure_ascii=False)[:4000]
-        content_per_batch = [fallback] * len(batches)
+    # 4. 리서치 데이터를 배치에 분배 (구조화된 JSON만 — 자유형 텍스트 금지)
+    research_str = json.dumps(research_data, ensure_ascii=False)[:4000]
+    content_per_batch = [research_str] * len(batches)
 
     # 5. 배치별 병렬 생성
     tasks = [
