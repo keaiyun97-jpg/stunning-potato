@@ -1045,11 +1045,24 @@ async def run_safe_runner(project_dir: str, js_code: str) -> dict:
     except Exception as e:
         print(f"[safe_runner] summary load error: {e}")
 
+    # Read syntax/runtime error details if present
+    syntax_error = ""
+    try:
+        err_path = os.path.join(project_dir, "safe_runner_error.json")
+        if os.path.exists(err_path):
+            with open(err_path, "r", encoding="utf-8") as f:
+                err_data = json.load(f)
+            syntax_error = err_data.get("error", "")
+            print(f"[safe_runner] SYNTAX ERROR: {syntax_error[:500]}")
+    except Exception:
+        pass
+
     pptx_path = os.path.join(project_dir, "output.pptx")
     if not os.path.exists(pptx_path):
+        error_detail = syntax_error or f"stdout: {stdout[:300]} stderr: {stderr[:300]}"
         return {
             "success": False,
-            "error": f"PPTX not generated. stdout: {stdout[:500]} stderr: {stderr[:500]}",
+            "error": f"PPTX not generated. {error_detail}",
             "audit": audit,
         }
 
