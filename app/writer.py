@@ -923,9 +923,9 @@ async def generate_slides_code(
             print(f"[codegen_split] Batch {i+1} failed: {result}")
             slide_code_parts.append(f"// Batch {i+1} failed: {str(result)[:100]}")
         else:
-            slide_code_parts.append(f"// === Batch {i+1} ===\n{result}")
+            slide_code_parts.append(f"\n;\n// === Batch {i+1} ===\n{result}")
 
-    # 7. 최종 조합: boilerplate + slides + writeFile
+    # 7. 최종 조합: boilerplate + slides + writeFile (세미콜론으로 배치 분리)
     final_code = boilerplate + "\n".join(slide_code_parts) + """
 
 // === SAVE ===
