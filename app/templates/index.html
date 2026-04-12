@@ -228,11 +228,7 @@
 
             <div style="margin-bottom:20px;">
                 <a class="download-btn" id="downloadPptx" href="#">📎 PPTX 다운로드</a>
-                <a class="download-btn" id="downloadSlideGuide" href="#" style="background:#01696F;">📄 슬라이드 가이드 (MD)</a>
-                <a class="download-btn" id="downloadResearch" href="#" style="background:#2C6E49;">📊 리서치 데이터 (MD)</a>
-                <a class="download-btn" id="downloadDesignSpec" href="#" style="background:#7B2D8B;">🎨 디자인 스펙 (MD)</a>
                 <a class="download-btn" id="downloadPdf" href="#" style="background:#2C3E50;display:none;">PDF 다운로드</a>
-                <a class="download-btn" id="downloadThumbnail" href="#" style="background:#7F8C8D;display:none;">썸네일</a>
             </div>
 
             <button class="btn" style="margin-top:16px;background:#7F8C8D" onclick="location.reload()">새 프레젠테이션 만들기</button>
@@ -419,17 +415,10 @@
                         const sec = Math.floor((Date.now() - startTime) / 1000);
                         document.getElementById('resultSummary').textContent = '프레젠테이션이 ' + Math.floor(sec/60) + '분 ' + (sec%60) + '초 만에 생성되었습니다.';
                         document.getElementById('downloadPptx').href = '/api/download/' + job_id + '/pptx';
-                        document.getElementById('downloadSlideGuide').href = '/api/download/' + job_id + '/slide-guide';
-                        document.getElementById('downloadResearch').href = '/api/download/' + job_id + '/research';
-                        document.getElementById('downloadDesignSpec').href = '/api/download/' + job_id + '/design-spec';
                         const r = status.results || {};
                         if (r.pdf && !r.pdf.includes('실패')) {
                             document.getElementById('downloadPdf').href = '/api/download/' + job_id + '/pdf';
                             document.getElementById('downloadPdf').style.display = 'inline-block';
-                        }
-                        if (r.thumbnail && !r.thumbnail.includes('실패')) {
-                            document.getElementById('downloadThumbnail').href = '/api/download/' + job_id + '/thumbnail';
-                            document.getElementById('downloadThumbnail').style.display = 'inline-block';
                         }
                     }, 800);
                 }
