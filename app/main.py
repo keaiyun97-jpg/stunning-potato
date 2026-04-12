@@ -1103,7 +1103,7 @@ async def generate_via_code_with_retry(
             return result
 
         last_error = result.get("error", f"only {result.get('slides_created', 0)} slides")
-        print(f"[generate_code] Attempt {attempt} failed: {last_error[:200]}")
+        print(f"[generate_code] Attempt {attempt} failed: {last_error[:500]}")
 
     # Fallback: return whatever we have (may have some slides via try/catch)
     return {
