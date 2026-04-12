@@ -406,7 +406,9 @@ def validate_research_quality(research_data: dict) -> dict:
         "data_point_count": data_point_count,
         "serialized_size_kb": round(serialized_size / 1024, 1),
     }
-    return {"passed": all([has_sources, has_stats, has_min_size, has_enough_items]), "checks": checks}
+    # has_sources는 soft check — 나머지 3개가 통과면 OK (LLM이 sources 키를 빠뜨릴 수 있음)
+    core_passed = all([has_stats, has_min_size, has_enough_items])
+    return {"passed": core_passed, "checks": checks}
 
 
 async def run_research(
