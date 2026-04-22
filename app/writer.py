@@ -17,11 +17,14 @@ from app.presets import (
     PURPOSE_STRUCTURES,
 )
 
-_DEFAULT_MODEL = "anthropic/claude-sonnet-4-6"
+_DEFAULT_MODEL = os.environ.get("OPENROUTER_MODEL", "google/gemini-2.5-flash")
 _PLAN_MODEL = "anthropic/claude-sonnet-4-6"  # 구조화 작업 — Sonnet이 빠르고 품질 충분
 _CODEGEN_MODEL = "anthropic/claude-sonnet-4-6"  # JS 코드 생성은 Sonnet이 빠르고 안정적
 _DEFAULT_MAX_TOKENS = 8000
 _OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
+_PLAN_MODEL = os.environ.get("OPENROUTER_PLAN_MODEL", _DEFAULT_MODEL)
+_CODEGEN_MODEL = os.environ.get("OPENROUTER_CODEGEN_MODEL", _DEFAULT_MODEL)
+_VISION_MODEL = os.environ.get("OPENROUTER_VISION_MODEL", _DEFAULT_MODEL)
 
 SYSTEM_PROMPT_JSON = """당신은 프레젠테이션 구조 설계 전문가입니다.
 슬라이드 플랜과 리서치 데이터를 바탕으로 풍부하고 구체적인 구조화된 JSON을 생성합니다.
@@ -85,7 +88,7 @@ async def analyze_design_reference(
                 _OPENROUTER_URL,
                 headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
                 json={
-                    "model": "anthropic/claude-sonnet-4",
+                    "model": _VISION_MODEL,
                     "messages": [{"role": "user", "content": content}],
                     "max_tokens": 1000,
                 },

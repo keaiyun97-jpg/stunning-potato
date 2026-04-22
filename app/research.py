@@ -348,7 +348,7 @@ JSON만 출력하세요."""
 
     response = await call_openrouter(
         prompt=prompt,
-        model="anthropic/claude-sonnet-4-6",
+        model=os.environ.get("OPENROUTER_RESEARCH_MODEL", os.environ.get("OPENROUTER_MODEL", "google/gemini-2.5-flash")),
         api_key=api_key,
         max_tokens=16000,
     )

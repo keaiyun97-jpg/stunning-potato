@@ -827,7 +827,7 @@ async def _vision_eval_batch(images_b64: list, start_num: int, api_key: str) -> 
             "https://openrouter.ai/api/v1/chat/completions",
             headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
             json={
-                "model": "anthropic/claude-sonnet-4",
+                "model": os.environ.get("OPENROUTER_VISION_MODEL", os.environ.get("OPENROUTER_MODEL", "google/gemini-2.5-flash")),
                 "messages": [{"role": "user", "content": content}],
                 "max_tokens": 4000,
             },
